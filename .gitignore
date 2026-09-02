@@ -1,12 +1,13 @@
 .env
 .idea/
-alembic.ini
 crud.py
 Загадки.xlsx
 photo_hint/*
 photo_answer/*
 !photo_answer/.gitkeep
 !photo_answer/README.txt
+photo_bereal/*
+!photo_bereal/.gitkeep
 .vscode
 __pycache__/
 .DS_Store
@@ -20,3 +21,6 @@ generate_password.py
 команда_логин_пароль.xlsx
 bot.log
 *.sql
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/

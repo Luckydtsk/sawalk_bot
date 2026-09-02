@@ -5,3 +5,34 @@ services:
     env_file:
       - .env
     restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    env_file:
+      - .env
+    environment:
+      CORS_ORIGINS: http://localhost,http://127.0.0.1,http://localhost:8080
+      COOKIE_SECURE: "false"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./team_answers:/app/team_answers
+      - ./photo_hint:/app/photo_hint
+      - ./photo_answer:/app/photo_answer
+      - ./photo_bereal:/app/photo_bereal
+      - ./logs:/app/logs
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
