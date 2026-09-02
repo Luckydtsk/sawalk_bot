@@ -1,0 +1,42 @@
+import logging
+
+from telegram.ext import ApplicationBuilder, ContextTypes
+from telegram.error import NetworkError, TimedOut
+
+from bot.config import settings
+from bot.handlers import register_handlers
+
+logger = logging.getLogger(__name__)
+
+
+async def _log_bot_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    error = context.error
+    if isinstance(error, (TimedOut, NetworkError)):
+        logger.warning("Сетевая ошибка Telegram: %s", error)
+        return
+    logger.exception("Необработанная ошибка бота", exc_info=error)
+
+
+def create_application():
+    app = (
+        ApplicationBuilder()
+        .token(settings.token)
+        .concurrent_updates(True)
+        .connect_timeout(30)
+        .read_timeout(30)
+        .write_timeout(60)
+        .build()
+    )
+    app.add_error_handler(_log_bot_error)
+    register_handlers(app)
+    return app
+
+
+def run() -> None:
+    app = create_application()
+    app.run_polling(
+        poll_interval=settings.poll_interval,
+        timeout=settings.poll_timeout,
+        drop_pending_updates=settings.drop_pending_updates,
+        close_loop=settings.close_loop,
+    )
