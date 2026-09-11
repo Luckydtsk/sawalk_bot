@@ -17,6 +17,7 @@ from bot.handlers.auth import (
 )
 from bot.keyboards.common import get_menu_buttons
 from bot.keyboards.puzzle import apply_submission_status_to_keyboard, create_keyboard_list, edit_puzzle_button
+from bot.services.chat_lock import chat_lock
 from bot.services.media_group_service import send_hint_photos
 from bot.services.puzzle_service import get_puzzle
 from bot.services.statistics_service import add_statistics, get_puzzle_submission_status, update_statistics
@@ -164,76 +165,77 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
     if message is None or not message.photo:
         return
 
-    photo = message.photo[-1]
-    caption = message.caption
-    puzzle_id_by_chat_id = context.user_data.get(f"puzzle_id_{chat_id}")
-    allow_answer = context.user_data.get(f"allow_answer_{chat_id}", False)
-    team_title = TEAMS_ID[chat_id][1]
+    async with chat_lock(chat_id):
+        photo = message.photo[-1]
+        caption = message.caption
+        puzzle_id_by_chat_id = context.user_data.get(f"puzzle_id_{chat_id}")
+        allow_answer = context.user_data.get(f"allow_answer_{chat_id}", False)
 
-    if puzzle_id_by_chat_id is None or not allow_answer:
-        await context.bot.send_message(chat_id=chat_id, text="Похоже вы отправили ответ 📌, не выбрав опцию загадки 👀")
-        log_team_action(chat_id, "отправила ответ без выбора опции")
-        return
+        if puzzle_id_by_chat_id is None or not allow_answer:
+            await context.bot.send_message(chat_id=chat_id, text="Похоже вы отправили ответ 📌, не выбрав опцию загадки 👀")
+            log_team_action(chat_id, "отправила ответ без выбора опции")
+            return
 
-    is_graffiti = context.user_data.get(f"puzzle_type_{chat_id}") == PUZZLE_TYPE_GRAFFITI
-    if is_graffiti is True:
+        is_graffiti = context.user_data.get(f"puzzle_type_{chat_id}") == PUZZLE_TYPE_GRAFFITI
+        if is_graffiti is True:
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text="Похоже вы отправили фото тренажёра с подписью 🧐, пришлите только фото без текста 🚫✍️",
+            )
+            log_team_action(chat_id, "тренажёр с текстом")
+            return
+
+        context.user_data.pop(f"allow_answer_{chat_id}", None)
+        context.user_data.pop(f"puzzle_id_{chat_id}", None)
+        is_contributor = context.user_data.get(f"puzzle_type_{chat_id}") == PUZZLE_TYPE_CONTRIBUTOR
+        puzzle_type_text = "партнёрскую" if is_contributor else "обычную"
+        puzzle_type = "contributor" if is_contributor else "standart"
+        puzzle_count = CONTRIBUTOR_PUZZLE_COUNT if is_contributor else STANDART_PUZZLE_COUNT
+        is_hint = False
+        take_hint = context.user_data.get(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
+        if take_hint is not None:
+            is_hint = True
+            context.user_data.pop(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
+
+        try:
+            empty_keyboard = await _build_team_puzzle_keyboard(
+                TEAMS_ID[chat_id][0],
+                puzzle_count,
+                is_contributor=is_contributor,
+                is_graffiti=is_graffiti,
+            )
+            statistics_id = await add_statistics(
+                TEAMS_ID[chat_id][0],
+                int(puzzle_id_by_chat_id),
+                False,
+                is_hint,
+                is_contributor,
+                False,
+                is_graffiti,
+                False,
+                async_session(),
+            )
+        except Exception:
+            context.user_data[f"allow_answer_{chat_id}"] = True
+            context.user_data[f"puzzle_id_{chat_id}"] = puzzle_id_by_chat_id
+            raise
+
+        log_team_action(chat_id, f'отправила ответ "{caption}" на {puzzle_type_text} загадку №{puzzle_id_by_chat_id}')
+        keyboard_with_new_answer = edit_puzzle_button(int(puzzle_id_by_chat_id), COUNT_PUZZLE_IN_ROW, empty_keyboard)
         await context.bot.send_message(
             chat_id=chat_id,
-            text="Похоже вы отправили фото тренажёра с подписью 🧐, пришлите только фото без текста 🚫✍️",
+            text=f"Ваш ответ на {puzzle_type_text} загадку {puzzle_id_by_chat_id} принят!",
+            reply_markup=ReplyKeyboardMarkup(keyboard_with_new_answer, resize_keyboard=True, one_time_keyboard=False),
         )
-        log_team_action(chat_id, "тренажёр с текстом")
-        return
 
-    is_contributor = context.user_data.get(f"puzzle_type_{chat_id}") == PUZZLE_TYPE_CONTRIBUTOR
-    puzzle_type_text = "партнёрскую" if is_contributor else "обычную"
-    puzzle_type = "contributor" if is_contributor else "standart"
-    puzzle_type = "graffiti" if is_graffiti else puzzle_type
-    puzzle_count = CONTRIBUTOR_PUZZLE_COUNT if is_contributor else STANDART_PUZZLE_COUNT
-    empty_keyboard = await _build_team_puzzle_keyboard(
-        TEAMS_ID[chat_id][0],
-        puzzle_count,
-        is_contributor=is_contributor,
-        is_graffiti=is_graffiti,
-    )
-
-    is_hint = False
-    take_hint = context.user_data.get(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
-    if take_hint is not None:
-        is_hint = True
-        context.user_data.pop(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
-
-    statistics_id = await add_statistics(
-        TEAMS_ID[chat_id][0],
-        int(puzzle_id_by_chat_id),
-        False,
-        is_hint,
-        is_contributor,
-        False,
-        is_graffiti,
-        False,
-        async_session(),
-    )
-
-    log_team_action(chat_id, f'отправила ответ "{caption}" на {puzzle_type_text} загадку №{puzzle_id_by_chat_id}')
-    keyboard_with_new_answer = edit_puzzle_button(int(puzzle_id_by_chat_id), COUNT_PUZZLE_IN_ROW, empty_keyboard)
-    context.user_data.pop(f"puzzle_id_{chat_id}", None)
-    context.user_data.pop(f"allow_answer_{chat_id}", None)
-    context.user_data.pop(f"{chat_id}_{puzzle_id_by_chat_id}_hint", None)
-
-    await context.bot.send_message(
-        chat_id=chat_id,
-        text=f"Ваш ответ на {puzzle_type_text} загадку {puzzle_id_by_chat_id} принят!",
-        reply_markup=ReplyKeyboardMarkup(keyboard_with_new_answer, resize_keyboard=True, one_time_keyboard=False),
-    )
-
-    schedule_review_to_admins(
-        context,
-        async_session,
-        statistics_id,
-        photo_file_id=photo.file_id,
-        answer_caption=caption,
-        save_photo_job=lambda: _save_answer_photo(photo, TEAMS_ID[chat_id][2], puzzle_type, int(puzzle_id_by_chat_id)),
-    )
+        schedule_review_to_admins(
+            context,
+            async_session,
+            statistics_id,
+            photo_file_id=photo.file_id,
+            answer_caption=caption,
+            save_photo_job=lambda: _save_answer_photo(photo, TEAMS_ID[chat_id][2], puzzle_type, int(puzzle_id_by_chat_id)),
+        )
 
 
 @login_required
