@@ -1,9 +1,20 @@
+from typing import NamedTuple
+
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from domain.models import Team
 
-async def find_team(team_login: str, async_session: AsyncSession) -> Team | None:
+
+class TeamAuth(NamedTuple):
+    id: int
+    title: str
+    login: str
+    password: str
+    is_admin: bool
+
+
+async def find_team(team_login: str, async_session: AsyncSession) -> TeamAuth | None:
     """_summary_
     Метод для поиска команды
     Args:
@@ -11,7 +22,7 @@ async def find_team(team_login: str, async_session: AsyncSession) -> Team | None
         async_session (AsyncSession): Асинхронная сессия БД
 
     Returns:
-        Team | None: Команда
+        TeamAuth | None: Команда
     """
     async with async_session as session:
         result = await session.execute(
@@ -19,11 +30,16 @@ async def find_team(team_login: str, async_session: AsyncSession) -> Team | None
             where(Team.login == team_login))
 
         team = result.scalars().first()
+        if team is None:
+            return None
+        return TeamAuth(
+            id=team.id,
+            title=team.title,
+            login=team.login,
+            password=team.password,
+            is_admin=team.is_admin,
+        )
 
-        if team is not None:
-            return team
-
-        return None
 
 async def change_team_status(team_login: str, is_active: bool, async_session: AsyncSession):
     async with async_session as session:

@@ -12,6 +12,7 @@ from bot.handlers.auth import (
     REVIEW_MESSAGES_BY_STAT_ID,
     TEAMS_ID,
     admin_display_name,
+    find_team_chat_id,
     log_team_action,
     login_required,
 )
@@ -67,6 +68,51 @@ async def _build_team_puzzle_keyboard(
         COUNT_PUZZLE_IN_ROW,
         keyboard,
     )
+
+
+async def _sync_team_keyboard_after_review(
+    context: ContextTypes.DEFAULT_TYPE,
+    stat,
+    team,
+) -> None:
+    """Команде не показываем вердикт, только значок «оценено»."""
+    if stat.is_bereal:
+        return
+
+    team_chat_id = find_team_chat_id(team.id)
+    if team_chat_id is None:
+        return
+
+    if stat.is_graffiti:
+        puzzle_count = GRAFFITI_PUZZLE_COUNT
+    elif stat.is_contributor:
+        puzzle_count = CONTRIBUTOR_PUZZLE_COUNT
+    else:
+        puzzle_count = STANDART_PUZZLE_COUNT
+
+    keyboard = await _build_team_puzzle_keyboard(
+        team.id,
+        puzzle_count,
+        is_contributor=stat.is_contributor,
+        is_graffiti=stat.is_graffiti,
+    )
+    kind_label = puzzle_kind_label(stat)
+    try:
+        await context.bot.send_message(
+            chat_id=team_chat_id,
+            text=f"Ответ на {kind_label} №{stat.puzzle_number} проверен ✅",
+            reply_markup=ReplyKeyboardMarkup(
+                keyboard,
+                resize_keyboard=True,
+                one_time_keyboard=False,
+            ),
+        )
+    except Exception:
+        logger.exception(
+            "Не удалось обновить клавиатуру команды id=%s после проверки statistics_id=%s",
+            team.id,
+            stat.id,
+        )
 
 
 async def clear_previous_inline_keyboard(update: Update, context: ContextTypes.DEFAULT_TYPE, chat_id: int):
@@ -359,6 +405,7 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
             f'{"принял" if is_true else "отклонил"} ответ команды "{team.title}" '
             f"на {kind_label} загадку №{stat.puzzle_number}",
         )
+        await _sync_team_keyboard_after_review(context, stat, team)
         return
 
     await _answer_callback_query(query)

@@ -28,6 +28,13 @@ def is_admin_account_active(team_db_id: int) -> bool:
     return any(session[0] == team_db_id for session in ADMIN_ID.values())
 
 
+def find_team_chat_id(team_db_id: int) -> int | None:
+    for chat_id, session in TEAMS_ID.items():
+        if session[0] == team_db_id:
+            return chat_id
+    return None
+
+
 def resolve_admin_display_name(update: Update, team_login: str) -> str:
     user = update.effective_user
     if user is None:

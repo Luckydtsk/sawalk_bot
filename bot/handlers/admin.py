@@ -10,13 +10,15 @@ from bot.services.pending_reviews import resync_pending_reviews
 from bot.states.fsm_states import WAITING_ADMIN_MESSAGE, WAITING_BEREAL_CONDITIONS
 from domain.database import async_session
 
-BEREAL_ACTIVE = False
-BEREAL_DEADLINE = None
+BEREAL_DURATION = timedelta(minutes=5)
+BEREAL_DEADLINE: datetime | None = None
+_bereal_generation = 0
 _bereal_timeout_task: asyncio.Task | None = None
 
 
 def is_bereal_active() -> bool:
-    return BEREAL_ACTIVE
+    deadline = BEREAL_DEADLINE
+    return deadline is not None and datetime.now() < deadline
 
 
 def _reset_bereal_flags(application) -> None:
@@ -105,7 +107,7 @@ async def input_bereal_conditions(update: Update, context: ContextTypes.DEFAULT_
 async def send_bereal_to_captain(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await _reject_non_admin(update):
         return ConversationHandler.END
-    global BEREAL_ACTIVE, BEREAL_DEADLINE, _bereal_timeout_task
+    global BEREAL_DEADLINE, _bereal_generation, _bereal_timeout_task
 
     photo_bereal = update.message.photo[-1]
     file = await photo_bereal.get_file()
@@ -115,12 +117,15 @@ async def send_bereal_to_captain(update: Update, context: ContextTypes.DEFAULT_T
         "У вас есть 5 минут, чтобы отправить свой ответ!"
     )
 
+    _bereal_generation += 1
+    generation = _bereal_generation
     if _bereal_timeout_task is not None and not _bereal_timeout_task.done():
         _bereal_timeout_task.cancel()
+        _bereal_timeout_task = None
 
     _reset_bereal_flags(context.application)
-    BEREAL_ACTIVE = True
-    BEREAL_DEADLINE = datetime.now() + timedelta(minutes=5)
+    deadline = datetime.now() + BEREAL_DURATION
+    BEREAL_DEADLINE = deadline
 
     await asyncio.gather(
         *(
@@ -131,18 +136,26 @@ async def send_bereal_to_captain(update: Update, context: ContextTypes.DEFAULT_T
     )
 
     await update.message.reply_text("Бирил отправлен командам. У них есть 5 минут ⏰")
-    _bereal_timeout_task = context.application.create_task(stop_bereal_after_timeout(context))
+    _bereal_timeout_task = context.application.create_task(
+        stop_bereal_after_timeout(context, generation, deadline)
+    )
     return ConversationHandler.END
 
 
-async def stop_bereal_after_timeout(context: ContextTypes.DEFAULT_TYPE):
-    global BEREAL_ACTIVE
-    try:
-        await asyncio.sleep(300)
-    except asyncio.CancelledError:
-        return
+async def stop_bereal_after_timeout(
+    context: ContextTypes.DEFAULT_TYPE,
+    generation: int,
+    deadline: datetime,
+):
+    global BEREAL_DEADLINE, _bereal_timeout_task
+    remaining = (deadline - datetime.now()).total_seconds()
+    if remaining > 0:
+        await asyncio.sleep(remaining)
 
-    BEREAL_ACTIVE = False
+    if generation != _bereal_generation:
+        return
+    BEREAL_DEADLINE = None
+    _bereal_timeout_task = None
 
     await asyncio.gather(
         *(
@@ -159,10 +172,12 @@ async def stop_bereal_after_timeout(context: ContextTypes.DEFAULT_TYPE):
         return_exceptions=True,
     )
 
-    for user_id, data in list(context.application.user_data.items()):
+    for _user_id, data in list(context.application.user_data.items()):
         for key in list(data.keys()):
             if key.startswith("send_bereal_"):
                 data[key] = False
+            elif key.startswith("allow_bereal_"):
+                data.pop(key, None)
 
 
 async def cancel_bereal(update: Update, context: ContextTypes.DEFAULT_TYPE):

@@ -1,9 +1,8 @@
-from typing import Sequence
-
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from domain.models import Statistics, Team
+
 
 async def add_statistics(team_id: int,
                          puzzle_number: int,
@@ -69,7 +68,7 @@ async def get_statistics_by_id(statistics_id: int, async_session: AsyncSession) 
         result = await session.execute(
             select(Statistics).where(Statistics.id == statistics_id)
         )
-    return result.scalars().first()
+        return result.scalars().first()
 
 
 async def get_statistics_with_team(
@@ -82,10 +81,10 @@ async def get_statistics_with_team(
             .join(Team, Team.id == Statistics.team_id)
             .where(Statistics.id == statistics_id)
         )
-    row = result.first()
-    if row is None:
-        return None
-    return row[0], row[1]
+        row = result.first()
+        if row is None:
+            return None
+        return row[0], row[1]
 
 
 async def get_pending_statistics_with_team(
@@ -99,7 +98,7 @@ async def get_pending_statistics_with_team(
             .where(Team.is_admin.is_(False))
             .order_by(Statistics.id)
         )
-    return list(result.all())
+        return list(result.all())
 
 
 async def get_puzzle_submission_status(
@@ -109,7 +108,7 @@ async def get_puzzle_submission_status(
     is_bereal: bool,
     async_session: AsyncSession,
 ) -> dict[int, str]:
-    """Последний статус по каждой загадке: pending | approved (после проверки админом — всегда ✅)."""
+    """Последний статус по каждой загадке: pending (на проверке) | approved (оценён, без вердикта команде)."""
     async with async_session as session:
         result = await session.execute(
             select(Statistics)
@@ -119,15 +118,13 @@ async def get_puzzle_submission_status(
             .where(Statistics.is_bereal == is_bereal)
             .order_by(Statistics.puzzle_number, Statistics.id)
         )
-        rows = result.scalars().all()
-
-    status_by_number: dict[int, str] = {}
-    for row in rows:
-        if row.is_checked:
-            status_by_number[row.puzzle_number] = "approved"
-        else:
-            status_by_number[row.puzzle_number] = "pending"
-    return status_by_number
+        status_by_number: dict[int, str] = {}
+        for row in result.scalars().all():
+            if row.is_checked:
+                status_by_number[row.puzzle_number] = "approved"
+            else:
+                status_by_number[row.puzzle_number] = "pending"
+        return status_by_number
 
 
 async def get_sent_puzzle(team_id: int, is_contributor: bool, is_graffiti: bool, is_bereal: bool, async_session: AsyncSession):
@@ -151,8 +148,7 @@ async def get_sent_puzzle(team_id: int, is_contributor: bool, is_graffiti: bool,
             where(Statistics.is_checked.is_(True)).
             order_by(Statistics.puzzle_number)
         )
-
-    return result.scalars().all()
+        return list(result.scalars().all())
 
 async def get_bereal_count(team_id: int, async_session: AsyncSession):
     async with async_session as session:
@@ -164,5 +160,4 @@ async def get_bereal_count(team_id: int, async_session: AsyncSession):
                 Statistics.is_bereal.is_(True)
             )
         )
-        count = result.scalar() or 0  
-    return count
+        return result.scalar() or 0
