@@ -21,6 +21,15 @@ def is_bereal_active() -> bool:
     return deadline is not None and datetime.now() < deadline
 
 
+def reset_bereal_state() -> None:
+    global BEREAL_DEADLINE, _bereal_generation, _bereal_timeout_task
+    _bereal_generation += 1
+    BEREAL_DEADLINE = None
+    if _bereal_timeout_task is not None and not _bereal_timeout_task.done():
+        _bereal_timeout_task.cancel()
+    _bereal_timeout_task = None
+
+
 def _reset_bereal_flags(application) -> None:
     for team_chat_id in TEAMS_ID:
         user_data = application.user_data[team_chat_id]

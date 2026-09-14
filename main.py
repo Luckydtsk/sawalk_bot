@@ -1,6 +1,8 @@
 import logging
 import time
 
+from telegram.error import InvalidToken
+
 from bot.app import run
 from bot.config import settings
 from bot.logging import configure_logging
@@ -14,8 +16,13 @@ def main() -> None:
         try:
             logger.info("🔄 Запуск бота...")
             run()
+            logger.info("Бот остановлен.")
+            break
+        except InvalidToken:
+            logger.exception("Токен отклонён Telegram. Перезапуск бесполезен, останавливаюсь.")
+            break
         except Exception as error:
-            logger.error(f"❌ Ошибка в работе бота: {error}")
+            logger.exception("❌ Ошибка в работе бота: %s", error)
             logger.info("🔄 Перезапуск через 5 секунд...")
             time.sleep(5)
 

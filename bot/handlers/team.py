@@ -3,7 +3,15 @@ from telegram.ext import ContextTypes
 
 from bot.config import settings
 from bot.handlers.admin import is_bereal_active
-from bot.handlers.auth import ADMIN_ID, ADMIN_MESSAGE_ID, TEAMS_ID, log_team_action, login_required
+from bot.handlers.auth import (
+    ADMIN_ID,
+    ADMIN_MESSAGE_ID,
+    TEAMS_ID,
+    clear_chat_session_data,
+    log_team_action,
+    login_required,
+    team_required,
+)
 from bot.keyboards.common import get_menu_buttons
 from bot.handlers.puzzle import _build_team_puzzle_keyboard
 from bot.keyboards.puzzle import edit_puzzle_button
@@ -22,11 +30,9 @@ COUNT_PUZZLE_IN_ROW = settings.count_puzzle_in_row
 TEAM_MENU_BUTTONS = [["Загадки", "Загадки от партнёров", "Тренажеры"], ["БИРИЛ"], ["Выйти из аккаунта команды"]]
 
 
-@login_required
+@team_required
 async def handle_photo_without_caption(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    if chat_id in ADMIN_ID:
-        return
 
     async with chat_lock(chat_id):
         puzzle_type = context.user_data.get(f"puzzle_type_{chat_id}")
@@ -177,9 +183,7 @@ async def _save_graffiti_photo_for_team(photo, team_login: str, puzzle_number: i
 async def logout(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard_login_logout = [["Авторизоваться"]]
     chat_id = update.effective_chat.id
-    keys_to_remove = [k for k in context.user_data.keys() if k.startswith(("puzzle_type_", "puzzle_id_", "hint"))]
-    for key in keys_to_remove:
-        context.user_data.pop(key, None)
+    clear_chat_session_data(context.user_data, chat_id)
 
     if chat_id in TEAMS_ID:
         TEAMS_ID.pop(chat_id)
@@ -200,7 +204,7 @@ async def logout(update: Update, context: ContextTypes.DEFAULT_TYPE):
     log_team_action(chat_id, "вышла из аккаунта")
 
 
-@login_required
+@team_required
 async def send_bereal_from_team(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     is_team_send_bereal = context.user_data.get(f"send_bereal_{chat_id}")

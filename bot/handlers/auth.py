@@ -77,23 +77,87 @@ async def check_user_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return (True, chat_id, "")
 
 
+async def _send_auth_message(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    text: str,
+    keyboard: list | None = None,
+) -> None:
+    kwargs: dict = {"chat_id": chat_id, "text": text}
+    if keyboard is not None:
+        kwargs["reply_markup"] = ReplyKeyboardMarkup(
+            keyboard=keyboard,
+            resize_keyboard=True,
+            one_time_keyboard=True,
+        )
+    await context.bot.send_message(**kwargs)
+
+
 def login_required(function):
     async def checker(update: Update, context: ContextTypes.DEFAULT_TYPE):
         is_user_login: tuple = await check_user_login(update, context)
         if not is_user_login[0]:
-            await context.bot.send_message(
-                chat_id=is_user_login[1],
-                text=is_user_login[2],
-                reply_markup=ReplyKeyboardMarkup(
-                    keyboard=is_user_login[3],
-                    resize_keyboard=True,
-                    one_time_keyboard=True,
-                ),
+            await _send_auth_message(
+                context,
+                is_user_login[1],
+                is_user_login[2],
+                is_user_login[3],
             )
             return ConversationHandler.END
         return await function(update, context)
 
     return checker
+
+
+def team_required(function):
+    """Только активная сессия команды, не администратор."""
+
+    async def checker(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        is_user_login: tuple = await check_user_login(update, context)
+        if not is_user_login[0]:
+            await _send_auth_message(
+                context,
+                is_user_login[1],
+                is_user_login[2],
+                is_user_login[3],
+            )
+            return ConversationHandler.END
+        chat_id = update.effective_chat.id
+        if chat_id not in TEAMS_ID:
+            await _send_auth_message(
+                context,
+                chat_id,
+                "Это действие только для команд. Вы вошли как администратор.",
+            )
+            return ConversationHandler.END
+        return await function(update, context)
+
+    return checker
+
+
+def clear_chat_session_data(user_data: dict, chat_id: int) -> None:
+    """Сбрасывает флаги сдачи/меню этой сессии, не трогая чужие ключи."""
+    prefixes = (
+        f"puzzle_type_{chat_id}",
+        f"puzzle_id_{chat_id}",
+        f"allow_answer_{chat_id}",
+        f"allow_bereal_{chat_id}",
+        f"send_bereal_{chat_id}",
+        f"puzzle_msg_{chat_id}_",
+        f"team_{chat_id}",
+    )
+    for key in list(user_data.keys()):
+        if key.startswith(prefixes) or (
+            key.startswith(f"{chat_id}_") and key.endswith("_hint")
+        ):
+            user_data.pop(key, None)
+
+
+def reset_auth_state() -> None:
+    TEAMS_ID.clear()
+    ADMIN_ID.clear()
+    ADMIN_MESSAGE_ID.clear()
+    REVIEW_MESSAGES_BY_STAT_ID.clear()
 
 
 async def login(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -131,8 +195,11 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop(f"team_{chat_id}", None)
             return ConversationHandler.END
 
-        log_team_action(chat_id, f'вошла в аккаунт команды "{team.title}"')
+        ADMIN_ID.pop(chat_id, None)
+        ADMIN_MESSAGE_ID.pop(chat_id, None)
+        clear_chat_session_data(context.user_data, chat_id)
         TEAMS_ID[chat_id] = (team.id, team.title, team.login)
+        log_team_action(chat_id, f'вошла в аккаунт команды "{team.title}"')
         await update.message.reply_text(
             f"Вы подтвердили свою команду {team.title}",
             reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS),
@@ -146,15 +213,16 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop(f"team_{chat_id}", None)
             return ConversationHandler.END
 
-        admin_keyboard = [
-            ["Отправить бирил", "Отправить сообщение капитанам"],
-            ["Непроверенные ответы"],
-        ]
+        TEAMS_ID.pop(chat_id, None)
+        clear_chat_session_data(context.user_data, chat_id)
         display_name = resolve_admin_display_name(update, team.login)
         await update.message.reply_text(
             text=f"Вы вошли как администратор ({display_name}).",
             reply_markup=ReplyKeyboardMarkup(
-                keyboard=admin_keyboard,
+                keyboard=[
+                    ["Отправить бирил", "Отправить сообщение капитанам"],
+                    ["Непроверенные ответы"],
+                ],
                 resize_keyboard=True,
                 one_time_keyboard=False,
             ),
@@ -163,12 +231,11 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
         ADMIN_MESSAGE_ID[chat_id] = []
         log_team_action(chat_id, f'вошёл как администратор "{display_name}" (логин {team.login})')
 
-    context.user_data.pop(f"team_{chat_id}")
+    context.user_data.pop(f"team_{chat_id}", None)
     return ConversationHandler.END
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.message.reply_text("Отмена регистрации")
-    if "current_team" in context.user_data:
-        context.user_data.pop(f"team_{update.effective_chat.id}", None)
+    context.user_data.pop(f"team_{update.effective_chat.id}", None)
     return ConversationHandler.END

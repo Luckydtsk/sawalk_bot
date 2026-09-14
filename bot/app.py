@@ -33,6 +33,11 @@ def create_application():
 
 
 def run() -> None:
+    from bot.handlers.admin import reset_bereal_state
+    from bot.handlers.auth import reset_auth_state
+
+    reset_auth_state()
+    reset_bereal_state()
     app = create_application()
     app.run_polling(
         poll_interval=settings.poll_interval,

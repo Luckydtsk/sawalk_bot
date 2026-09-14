@@ -163,6 +163,15 @@ def _save_hint_photo(puzzle_number: int, is_contributor: bool, image: SheetImage
     return path
 
 
+def _is_trainer_or_bereal_answer_photo(path: Path) -> bool:
+    """Эталоны тренажёров (graffiti=1) и бирила не трогаем при импорте обычных загадок."""
+    stem = path.stem
+    if stem.startswith("answer_bereal_"):
+        return True
+    parts = stem.split("_")
+    return len(parts) >= 4 and parts[0] == "answer" and parts[-1] == "1"
+
+
 def _pick_answer_image(row_images: list[SheetImage]) -> SheetImage | None:
     if not row_images:
         return None
@@ -235,6 +244,8 @@ def import_from_xlsx(xlsx_path: Path, *, clear_existing: bool = True) -> None:
     if clear_existing:
         if PHOTO_ANSWER_DIR.exists():
             for path in PHOTO_ANSWER_DIR.glob("answer_*"):
+                if _is_trainer_or_bereal_answer_photo(path):
+                    continue
                 path.unlink()
         if PHOTO_HINT_DIR.exists():
             for path in PHOTO_HINT_DIR.glob("hint_*"):
@@ -278,7 +289,7 @@ def import_from_xlsx(xlsx_path: Path, *, clear_existing: bool = True) -> None:
 
     with Session() as session:
         if clear_existing:
-            session.execute(delete(Puzzle))
+            session.execute(delete(Puzzle).where(Puzzle.is_graffiti.is_(False)))
         for row in puzzle_rows:
             session.add(Puzzle(**row))
         session.commit()

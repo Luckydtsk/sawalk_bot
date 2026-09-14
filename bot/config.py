@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     poll_interval: float = 1.0
     poll_timeout: int = 60
     drop_pending_updates: bool = True
-    close_loop: bool = False
+    close_loop: bool = True
 
     standart_puzzle_count: int = 18
     contributor_puzzle_count: int = 3

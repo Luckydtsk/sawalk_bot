@@ -15,6 +15,7 @@ from bot.handlers.auth import (
     find_team_chat_id,
     log_team_action,
     login_required,
+    team_required,
 )
 from bot.keyboards.common import get_menu_buttons
 from bot.keyboards.puzzle import apply_submission_status_to_keyboard, create_keyboard_list, edit_puzzle_button
@@ -136,7 +137,7 @@ async def clear_previous_inline_keyboard(update: Update, context: ContextTypes.D
         context.user_data.pop(puzzle_id_key, None)
 
 
-@login_required
+@team_required
 async def button_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "открыла меню обычных загадок")
@@ -156,7 +157,7 @@ async def button_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE
     )
 
 
-@login_required
+@team_required
 async def button_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "вернулась в главное меню")
@@ -164,7 +165,7 @@ async def button_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text="Вы вернулись в главное меню", reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS))
 
 
-@login_required
+@team_required
 async def load_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     await clear_previous_inline_keyboard(update, context, chat_id)
@@ -201,11 +202,9 @@ async def load_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     log_team_action(chat_id, f"выбрала {puzzle_type_text} под номером {puzzle_id}")
 
 
-@login_required
+@team_required
 async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    if chat_id in ADMIN_ID:
-        return
 
     message = update.effective_message
     if message is None or not message.photo:
@@ -284,7 +283,7 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
         )
 
 
-@login_required
+@team_required
 async def button_puzzle_contributor_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "открыла меню партнёрских загадок")
@@ -304,7 +303,7 @@ async def button_puzzle_contributor_click(update: Update, context: ContextTypes.
     )
 
 
-@login_required
+@team_required
 async def handle_text_without_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text="Неизвестный текст, похоже, что вы прислали ответ без фото 🧐, попробуйте снова")
 
@@ -410,12 +409,17 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
 
     await _answer_callback_query(query)
 
+    if len(data) < 2:
+        return
     user_id = int(data[1])
     if action == "login":
         return
+    if len(data) < 3:
+        return
+    if user_id not in TEAMS_ID:
+        return
 
     puzzle_id = int(data[2])
-    team_title = TEAMS_ID[user_id][1]
     is_contributor = context.user_data.get(f"puzzle_type_{user_id}") == PUZZLE_TYPE_CONTRIBUTOR
     is_graffiti = context.user_data.get(f"puzzle_type_{user_id}") == PUZZLE_TYPE_GRAFFITI
 
@@ -522,19 +526,19 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         pass
 
 
-@login_required
+@team_required
 async def handle_pending_puzzle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         text="Ответ на эту загадку уже отправлен и ждёт проверки админом ⏳. Выберите другую.",
     )
 
 
-@login_required
+@team_required
 async def handle_sent_puzzle(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text="Вы уже сдали эту загадку ✅. Выберите другую.")
 
 
-@login_required
+@team_required
 async def button_trainers_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "открыла меню тренажёров")
