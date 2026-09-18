@@ -18,7 +18,12 @@ from bot.handlers.auth import (
     team_required,
 )
 from bot.keyboards.common import get_menu_buttons
-from bot.keyboards.puzzle import apply_submission_status_to_keyboard, create_keyboard_list, edit_puzzle_button
+from bot.keyboards.puzzle import (
+    apply_submission_status_to_keyboard,
+    create_keyboard_list,
+    edit_puzzle_button,
+    puzzle_number_fits,
+)
 from bot.services.chat_lock import chat_lock
 from bot.services.media_group_service import send_hint_photos
 from bot.services.puzzle_service import get_puzzle
@@ -45,6 +50,11 @@ TEAM_MENU_BUTTONS = [["Загадки", "Загадки от партнёров"
 async def _save_answer_photo(photo, team_login: str, puzzle_kind: str, puzzle_number: int):
     file = await photo.get_file()
     return await save_team_answer_photo(file, team_login, puzzle_kind, puzzle_number)
+
+
+def _hint_key(chat_id: int, puzzle_number, puzzle_kind: str) -> str:
+    """Вид загадки обязателен: номера у обычных, партнёрских и тренажёров пересекаются."""
+    return f"{chat_id}_{puzzle_kind}_{puzzle_number}_hint"
 
 
 async def _build_team_puzzle_keyboard(
@@ -86,26 +96,37 @@ async def _sync_team_keyboard_after_review(
 
     if stat.is_graffiti:
         puzzle_count = GRAFFITI_PUZZLE_COUNT
+        stat_kind = PUZZLE_TYPE_GRAFFITI
     elif stat.is_contributor:
         puzzle_count = CONTRIBUTOR_PUZZLE_COUNT
+        stat_kind = PUZZLE_TYPE_CONTRIBUTOR
     else:
         puzzle_count = STANDART_PUZZLE_COUNT
+        stat_kind = PUZZLE_TYPE_STANDART
 
-    keyboard = await _build_team_puzzle_keyboard(
-        team.id,
-        puzzle_count,
-        is_contributor=stat.is_contributor,
-        is_graffiti=stat.is_graffiti,
-    )
+    # Клавиатуру меняем только если команда сейчас в этом же меню: иначе её puzzle_type
+    # (он в user_data команды, а мы в контексте админа) разойдётся с показанными кнопками.
+    team_data = context.application.user_data.get(team_chat_id) or {}
+    team_menu_kind = team_data.get(f"puzzle_type_{team_chat_id}")
+
+    keyboard = None
+    if team_menu_kind == stat_kind:
+        keyboard = await _build_team_puzzle_keyboard(
+            team.id,
+            puzzle_count,
+            is_contributor=stat.is_contributor,
+            is_graffiti=stat.is_graffiti,
+        )
+
     kind_label = puzzle_kind_label(stat)
     try:
         await context.bot.send_message(
             chat_id=team_chat_id,
             text=f"Ответ на {kind_label} №{stat.puzzle_number} проверен ✅",
-            reply_markup=ReplyKeyboardMarkup(
-                keyboard,
-                resize_keyboard=True,
-                one_time_keyboard=False,
+            reply_markup=(
+                ReplyKeyboardMarkup(keyboard, resize_keyboard=True, one_time_keyboard=False)
+                if keyboard is not None
+                else None
             ),
         )
     except Exception:
@@ -181,15 +202,20 @@ async def load_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = []
 
     if puzzle_type == PUZZLE_TYPE_GRAFFITI:
-        keyboard = [[InlineKeyboardButton("Отправить фото тренажёра 🏋️", callback_data=f"graffiti_{chat_id}_{puzzle_id}")]]
+        kind = PUZZLE_TYPE_GRAFFITI
+        keyboard = [
+            [InlineKeyboardButton("Отправить фото тренажёра 🏋️", callback_data=f"graffiti_{chat_id}_{puzzle_id}_{kind}")]
+        ]
         puzzle_type_text = "Тренажёр"
     elif puzzle_type == PUZZLE_TYPE_CONTRIBUTOR:
-        keyboard = [[InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}")]]
+        kind = PUZZLE_TYPE_CONTRIBUTOR
+        keyboard = [[InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}_{kind}")]]
         puzzle_type_text = "Загадка партнёра"
     else:
+        kind = PUZZLE_TYPE_STANDART
         keyboard = [
-            [InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}")],
-            [InlineKeyboardButton("Получить подсказку 💡", callback_data=f"hint_{chat_id}_{puzzle_id}")],
+            [InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}_{kind}")],
+            [InlineKeyboardButton("Получить подсказку 💡", callback_data=f"hint_{chat_id}_{puzzle_id}_{kind}")],
         ]
         puzzle_type_text = "Обычная"
 
@@ -236,11 +262,23 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
         puzzle_type_text = "партнёрскую" if is_contributor else "обычную"
         puzzle_type = "contributor" if is_contributor else "standart"
         puzzle_count = CONTRIBUTOR_PUZZLE_COUNT if is_contributor else STANDART_PUZZLE_COUNT
-        is_hint = False
-        take_hint = context.user_data.get(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
-        if take_hint is not None:
-            is_hint = True
-            context.user_data.pop(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
+        puzzle_number = int(puzzle_id_by_chat_id)
+
+        if not puzzle_number_fits(puzzle_number, puzzle_count):
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text=(
+                    f"Загадки №{puzzle_number} нет в списке {puzzle_type_text} загадок 🤔. "
+                    "Откройте нужное меню и выберите загадку заново."
+                ),
+            )
+            log_team_action(
+                chat_id,
+                f"отправила ответ на {puzzle_type_text} загадку №{puzzle_number} — номера нет в этом меню",
+            )
+            return
+
+        is_hint = context.user_data.pop(_hint_key(chat_id, puzzle_number, puzzle_type), None) is not None
 
         try:
             empty_keyboard = await _build_team_puzzle_keyboard(
@@ -251,7 +289,7 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
             )
             statistics_id = await add_statistics(
                 TEAMS_ID[chat_id][0],
-                int(puzzle_id_by_chat_id),
+                puzzle_number,
                 False,
                 is_hint,
                 is_contributor,
@@ -259,17 +297,20 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
                 is_graffiti,
                 False,
                 async_session(),
+                answer_text=caption,
             )
         except Exception:
             context.user_data[f"allow_answer_{chat_id}"] = True
             context.user_data[f"puzzle_id_{chat_id}"] = puzzle_id_by_chat_id
+            if is_hint:
+                context.user_data[_hint_key(chat_id, puzzle_number, puzzle_type)] = True
             raise
 
-        log_team_action(chat_id, f'отправила ответ "{caption}" на {puzzle_type_text} загадку №{puzzle_id_by_chat_id}')
-        keyboard_with_new_answer = edit_puzzle_button(int(puzzle_id_by_chat_id), COUNT_PUZZLE_IN_ROW, empty_keyboard)
+        log_team_action(chat_id, f'отправила ответ "{caption}" на {puzzle_type_text} загадку №{puzzle_number}')
+        keyboard_with_new_answer = edit_puzzle_button(puzzle_number, COUNT_PUZZLE_IN_ROW, empty_keyboard)
         await context.bot.send_message(
             chat_id=chat_id,
-            text=f"Ваш ответ на {puzzle_type_text} загадку {puzzle_id_by_chat_id} принят!",
+            text=f"Ваш ответ на {puzzle_type_text} загадку {puzzle_number} принят!",
             reply_markup=ReplyKeyboardMarkup(keyboard_with_new_answer, resize_keyboard=True, one_time_keyboard=False),
         )
 
@@ -279,7 +320,7 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
             statistics_id,
             photo_file_id=photo.file_id,
             answer_caption=caption,
-            save_photo_job=lambda: _save_answer_photo(photo, TEAMS_ID[chat_id][2], puzzle_type, int(puzzle_id_by_chat_id)),
+            save_photo_job=lambda: _save_answer_photo(photo, TEAMS_ID[chat_id][2], puzzle_type, puzzle_number),
         )
 
 
@@ -420,13 +461,22 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         return
 
     puzzle_id = int(data[2])
-    is_contributor = context.user_data.get(f"puzzle_type_{user_id}") == PUZZLE_TYPE_CONTRIBUTOR
-    is_graffiti = context.user_data.get(f"puzzle_type_{user_id}") == PUZZLE_TYPE_GRAFFITI
+    # вид загадки берём из самой кнопки: текущее меню могло смениться после её отправки
+    puzzle_kind = data[3] if len(data) > 3 else None
+    if puzzle_kind not in (PUZZLE_TYPE_STANDART, PUZZLE_TYPE_CONTRIBUTOR, PUZZLE_TYPE_GRAFFITI):
+        # кнопка старого формата, без вида — работаем по текущему меню, как раньше
+        puzzle_kind = context.user_data.get(f"puzzle_type_{user_id}")
+    if action == "graffiti":
+        # такая кнопка бывает только в меню тренажёров, даже если она старого формата
+        puzzle_kind = PUZZLE_TYPE_GRAFFITI
+    is_contributor = puzzle_kind == PUZZLE_TYPE_CONTRIBUTOR
+    is_graffiti = puzzle_kind == PUZZLE_TYPE_GRAFFITI
+    kind_suffix = f"_{puzzle_kind}" if puzzle_kind else ""
 
     if action == "hint":
         keyboard = [
-            [InlineKeyboardButton("Да, получить подсказку 🧩", callback_data=f"yes_{user_id}_{puzzle_id}")],
-            [InlineKeyboardButton("Нет", callback_data=f"no_{user_id}_{puzzle_id}")],
+            [InlineKeyboardButton("Да, получить подсказку 🧩", callback_data=f"yes_{user_id}_{puzzle_id}{kind_suffix}")],
+            [InlineKeyboardButton("Нет", callback_data=f"no_{user_id}_{puzzle_id}{kind_suffix}")],
         ]
         sent_message = await context.bot.send_message(
             chat_id=user_id,
@@ -438,7 +488,7 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
     elif action == "yes":
         await clear_previous_inline_keyboard(update, context, user_id)
         log_team_action(user_id, f"взяла подсказку на обычную загадку №{puzzle_id}")
-        keyboard = [[InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{user_id}_{puzzle_id}")]]
+        keyboard = [[InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{user_id}_{puzzle_id}{kind_suffix}")]]
         keyboard_markup = InlineKeyboardMarkup(keyboard)
         puzzle = await get_puzzle(puzzle_id, is_contributor, async_session())
         if puzzle is None:
@@ -494,12 +544,13 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
             )
             context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}"] = sent_message.message_id
 
-        context.user_data[f"{user_id}_{puzzle_id}_hint"] = True
+        hint_kind = PUZZLE_TYPE_CONTRIBUTOR if is_contributor else PUZZLE_TYPE_STANDART
+        context.user_data[_hint_key(user_id, puzzle_id, hint_kind)] = True
 
     elif action == "no":
         keyboard = [
-            [InlineKeyboardButton("Отправить ответ", callback_data=f"answer_{user_id}_{puzzle_id}")],
-            [InlineKeyboardButton("Получить подсказку 💡", callback_data=f"hint_{user_id}_{puzzle_id}")],
+            [InlineKeyboardButton("Отправить ответ", callback_data=f"answer_{user_id}_{puzzle_id}{kind_suffix}")],
+            [InlineKeyboardButton("Получить подсказку 💡", callback_data=f"hint_{user_id}_{puzzle_id}{kind_suffix}")],
         ]
         sent_message = await context.bot.send_message(
             chat_id=user_id,
@@ -513,12 +564,16 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         await context.bot.send_message(chat_id=user_id, text=f"Отправьте фото с ответом на Загадку № {puzzle_id}")
         context.user_data[f"allow_answer_{user_id}"] = True
         context.user_data[f"puzzle_id_{user_id}"] = f"{puzzle_id}"
+        # фото придёт отдельным апдейтом, поэтому вид нужно зафиксировать здесь
+        if puzzle_kind in (PUZZLE_TYPE_STANDART, PUZZLE_TYPE_CONTRIBUTOR):
+            context.user_data[f"puzzle_type_{user_id}"] = puzzle_kind
 
     elif action == "graffiti":
         await clear_previous_inline_keyboard(update, context, user_id)
         await context.bot.send_message(chat_id=user_id, text=f"Отправьте фото тренажёра № {puzzle_id}")
         context.user_data[f"allow_answer_{user_id}"] = True
         context.user_data[f"puzzle_id_{user_id}"] = f"{puzzle_id}"
+        context.user_data[f"puzzle_type_{user_id}"] = PUZZLE_TYPE_GRAFFITI
 
     try:
         await query.delete_message()

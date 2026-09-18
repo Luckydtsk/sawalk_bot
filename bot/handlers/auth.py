@@ -24,8 +24,20 @@ def admin_display_name(chat_id: int) -> str:
     return session[2]
 
 
-def is_admin_account_active(team_db_id: int) -> bool:
-    return any(session[0] == team_db_id for session in ADMIN_ID.values())
+def is_admin_account_active(team_db_id: int, exclude_chat_id: int | None = None) -> bool:
+    """Занят ли админский аккаунт другим чатом. Свой чат — это просто повторный вход."""
+    return any(
+        chat_id != exclude_chat_id and session[0] == team_db_id
+        for chat_id, session in ADMIN_ID.items()
+    )
+
+
+def is_team_account_active(team_db_id: int, exclude_chat_id: int | None = None) -> bool:
+    """Занята ли команда другим чатом. Свой чат — это просто повторный вход."""
+    return any(
+        chat_id != exclude_chat_id and session[0] == team_db_id
+        for chat_id, session in TEAMS_ID.items()
+    )
 
 
 def find_team_chat_id(team_db_id: int) -> int | None:
@@ -189,9 +201,12 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
         return WAITING_TEAM_PASSWORD
 
     if not team.is_admin:
-        is_active = any(t[0] == team.id for t in TEAMS_ID.values())
-        if is_active:
-            await update.message.reply_text("Команда уже активна в боте ✅🤖")
+        if is_team_account_active(team.id, exclude_chat_id=chat_id):
+            await update.message.reply_text(
+                "Эта команда уже вошла в бота на другом устройстве 📱. "
+                "Сначала выйдите там («Выйти из аккаунта команды») и войдите здесь снова.",
+                reply_markup=get_menu_buttons([["Авторизоваться"]]),
+            )
             context.user_data.pop(f"team_{chat_id}", None)
             return ConversationHandler.END
 
@@ -205,10 +220,11 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
             reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS),
         )
     else:
-        if is_admin_account_active(team.id):
+        if is_admin_account_active(team.id, exclude_chat_id=chat_id):
             await update.message.reply_text(
                 "Этот администратор уже вошёл в бота с другого устройства. "
-                "Сначала выйдите там (команда «Выйти из аккаунта команды») или дождитесь выхода."
+                "Сначала выйдите там (команда «Выйти из аккаунта команды») или дождитесь выхода.",
+                reply_markup=get_menu_buttons([["Авторизоваться"]]),
             )
             context.user_data.pop(f"team_{chat_id}", None)
             return ConversationHandler.END

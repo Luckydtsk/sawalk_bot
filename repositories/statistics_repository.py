@@ -12,7 +12,9 @@ async def add_statistics(team_id: int,
                          is_checked: bool,
                          is_graffiti: bool,
                          is_bereal: bool,
-                         async_session: AsyncSession):
+                         async_session: AsyncSession,
+                         *,
+                         answer_text: str | None = None):
     """_summary_
     Метод для добавления ответа команды в таблицу
     Args:
@@ -22,6 +24,7 @@ async def add_statistics(team_id: int,
         is_hint (bool): Брали подсказку
         is_contributor (bool): Загадка партнёра
         async_session (AsyncSession): Асинхронная сессия БД
+        answer_text (str | None): Подпись команды к фото, нужна для ревью после перезапуска
     """
     async with async_session as session:
         await session.execute(
@@ -40,11 +43,27 @@ async def add_statistics(team_id: int,
                                 is_contributor=is_contributor,
                                 is_graffiti=is_graffiti,
                                 is_bereal=is_bereal,
-                                is_checked=is_checked)
+                                is_checked=is_checked,
+                                answer_text=answer_text)
         session.add(statistics)
         await session.commit()
         await session.refresh(statistics)
         return statistics.id
+
+
+async def set_statistics_photo_path(
+    statistics_id: int,
+    photo_path: str,
+    async_session: AsyncSession,
+) -> None:
+    """Запоминает, куда лёг файл ответа, чтобы resync не искал его перебором по диску."""
+    async with async_session as session:
+        await session.execute(
+            update(Statistics)
+            .where(Statistics.id == statistics_id)
+            .values(photo_path=photo_path)
+        )
+        await session.commit()
 
 async def update_statistics(statistics_id: int, is_true: bool, async_session: AsyncSession) -> bool:
     """Atomically update statistics entry after admin review.

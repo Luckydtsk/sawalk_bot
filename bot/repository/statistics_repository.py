@@ -4,12 +4,14 @@ from repositories.statistics_repository import (
     get_puzzle_submission_status,
     get_sent_puzzle,
     get_statistics_by_id,
+    set_statistics_photo_path,
     update_statistics,
 )
 
 __all__ = [
     "add_statistics",
     "update_statistics",
+    "set_statistics_photo_path",
     "get_sent_puzzle",
     "get_puzzle_submission_status",
     "get_bereal_count",

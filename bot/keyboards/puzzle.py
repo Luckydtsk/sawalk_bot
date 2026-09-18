@@ -14,6 +14,10 @@ def _puzzle_cell_index(puzzle_number: int, count_puzzle_in_row: int) -> tuple[in
     return (puzzle_number - 1) // count_puzzle_in_row, (puzzle_number - 1) % count_puzzle_in_row
 
 
+def puzzle_number_fits(puzzle_number: int, count_puzzle: int) -> bool:
+    return 1 <= puzzle_number <= count_puzzle
+
+
 def set_puzzle_cell(
     keyboard: list,
     puzzle_number: int,
@@ -21,6 +25,9 @@ def set_puzzle_cell(
     status: PuzzleStatus,
 ) -> list:
     row, col = _puzzle_cell_index(puzzle_number, count_puzzle_in_row)
+    # последняя строка — это ["Назад"], её перезаписывать нельзя
+    if puzzle_number < 1 or row >= len(keyboard) - 1 or col >= len(keyboard[row]):
+        return keyboard
     keyboard[row][col] = f"{puzzle_number} {STATUS_MARK[status]}"
     return keyboard
 
@@ -67,4 +74,5 @@ __all__ = [
     "get_keyboard_after_relogin",
     "apply_submission_status_to_keyboard",
     "set_puzzle_cell",
+    "puzzle_number_fits",
 ]

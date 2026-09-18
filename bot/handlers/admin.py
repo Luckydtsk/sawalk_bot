@@ -26,7 +26,11 @@ def reset_bereal_state() -> None:
     _bereal_generation += 1
     BEREAL_DEADLINE = None
     if _bereal_timeout_task is not None and not _bereal_timeout_task.done():
-        _bereal_timeout_task.cancel()
+        try:
+            _bereal_timeout_task.cancel()
+        except RuntimeError:
+            # задача осталась от предыдущего запуска, её event loop уже закрыт
+            pass
     _bereal_timeout_task = None
 
 

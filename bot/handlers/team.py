@@ -14,14 +14,13 @@ from bot.handlers.auth import (
 )
 from bot.keyboards.common import get_menu_buttons
 from bot.handlers.puzzle import _build_team_puzzle_keyboard
-from bot.keyboards.puzzle import edit_puzzle_button
+from bot.keyboards.puzzle import edit_puzzle_button, puzzle_number_fits
 from bot.services.chat_lock import chat_lock
 from bot.services.statistics_service import add_statistics, get_bereal_count
 from bot.services.review_dispatch import schedule_review_to_admins
 from bot.services.team_answer_storage import save_team_answer_photo
 from domain.database import async_session
 
-PUZZLE_TYPE_CONTRIBUTOR = settings.puzzle_type_contributor
 PUZZLE_TYPE_GRAFFITI = settings.puzzle_type_graffiti
 PUZZLE_TYPE_BEREAL = settings.puzzle_type_bereal
 GRAFFITI_PUZZLE_COUNT = settings.graffiti_puzzle_count
@@ -116,29 +115,34 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
 
             context.user_data.pop(f"allow_answer_{chat_id}", None)
             context.user_data.pop(f"puzzle_id_{chat_id}", None)
-            is_contributor = context.user_data.get(f"puzzle_type_{chat_id}") == PUZZLE_TYPE_CONTRIBUTOR
-            is_graffiti = context.user_data.get(f"puzzle_type_{chat_id}") == PUZZLE_TYPE_GRAFFITI
-            is_hint = False
-            take_hint = context.user_data.get(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
-            if take_hint is not None:
-                is_hint = True
-                context.user_data.pop(f"{chat_id}_{puzzle_id_by_chat_id}_hint")
+            puzzle_number = int(puzzle_id_by_chat_id)
+
+            if not puzzle_number_fits(puzzle_number, GRAFFITI_PUZZLE_COUNT):
+                await context.bot.send_message(
+                    chat_id=chat_id,
+                    text=(
+                        f"Тренажёра №{puzzle_number} нет в списке тренажёров 🤔. "
+                        "Откройте меню «Тренажеры» и выберите номер заново."
+                    ),
+                )
+                log_team_action(chat_id, f"отправила фото тренажёра №{puzzle_number} — номера нет в этом меню")
+                return
 
             try:
                 empty_keyboard = await _build_team_puzzle_keyboard(
                     TEAMS_ID[chat_id][0],
                     GRAFFITI_PUZZLE_COUNT,
-                    is_contributor=is_contributor,
-                    is_graffiti=is_graffiti,
+                    is_contributor=False,
+                    is_graffiti=True,
                 )
                 statistics_id = await add_statistics(
                     TEAMS_ID[chat_id][0],
-                    int(puzzle_id_by_chat_id),
+                    puzzle_number,
                     False,
-                    is_hint,
-                    is_contributor,
+                    False,  # у тренажёров нет подсказок
                     False,
-                    is_graffiti,
+                    False,
+                    True,
                     False,
                     async_session(),
                 )
@@ -147,11 +151,11 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
                 context.user_data[f"puzzle_id_{chat_id}"] = puzzle_id_by_chat_id
                 raise
 
-            log_team_action(chat_id, f"отправила фото тренажёра №{puzzle_id_by_chat_id}")
-            keyboard_with_new_answer = edit_puzzle_button(int(puzzle_id_by_chat_id), COUNT_PUZZLE_IN_ROW, empty_keyboard)
+            log_team_action(chat_id, f"отправила фото тренажёра №{puzzle_number}")
+            keyboard_with_new_answer = edit_puzzle_button(puzzle_number, COUNT_PUZZLE_IN_ROW, empty_keyboard)
             await context.bot.send_message(
                 chat_id=chat_id,
-                text=f"Ваше фото тренажёра №{puzzle_id_by_chat_id} принято!",
+                text=f"Ваше фото тренажёра №{puzzle_number} принято!",
                 reply_markup=ReplyKeyboardMarkup(keyboard_with_new_answer, resize_keyboard=True, one_time_keyboard=False),
             )
 
@@ -159,7 +163,7 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
                 return await _save_graffiti_photo_for_team(
                     photo,
                     TEAMS_ID[chat_id][2],
-                    int(puzzle_id_by_chat_id),
+                    puzzle_number,
                 )
 
             schedule_review_to_admins(

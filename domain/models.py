@@ -40,6 +40,9 @@ class Statistics(Base):
     is_graffiti: Mapped[bool]
     is_checked: Mapped[bool] = mapped_column(default=False)
     is_bereal: Mapped[bool] = mapped_column(default=False)
+    # Ответ команды и путь к её фото: нужны, чтобы восстановить ревью после перезапуска бота
+    answer_text: Mapped[str | None] = mapped_column(default=None)
+    photo_path: Mapped[str | None] = mapped_column(default=None)
 
 class Team(Base):
     """_summary_

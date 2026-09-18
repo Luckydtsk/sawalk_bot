@@ -13,7 +13,7 @@ from bot.services.admin_answer_reference import (
 )
 from bot.services.team_answer_storage import find_latest_team_answer_photo
 from domain.models import Statistics, Team
-from repositories.statistics_repository import get_statistics_with_team
+from repositories.statistics_repository import get_statistics_with_team, set_statistics_photo_path
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,13 @@ def review_message_id_for_admin(statistics_id: int, admin_chat_id: int) -> int |
         if chat_id == admin_chat_id:
             return message_id
     return None
+
+
+def _stored_team_photo_path(stat: Statistics) -> Path | None:
+    if not stat.photo_path:
+        return None
+    path = Path(stat.photo_path)
+    return path if path.is_file() else None
 
 
 def puzzle_kind_from_statistics(stat: Statistics) -> str:
@@ -128,7 +135,9 @@ async def send_review_to_admins(
     kind = puzzle_kind_from_statistics(stat)
     kind_label = puzzle_kind_label(stat)
     prefix = "♻️ После перезапуска бота — проверьте ответ:\n" if resync else ""
-    answer_part = f"\nОтвет: {answer_caption}" if answer_caption else ""
+    # при resync подпись в памяти не сохранилась, берём её из БД
+    answer_text = answer_caption if answer_caption is not None else stat.answer_text
+    answer_part = f"\nОтвет: {answer_text}" if answer_text else ""
     reference_photo_path = None
     if stat.is_bereal:
         caption = f"{prefix}📸 Бирил — команда {team.title} ({team.login}), ответ №{stat.puzzle_number}"
@@ -150,7 +159,9 @@ async def send_review_to_admins(
     if resync:
         reference_photo_path = None
 
-    team_photo_path = find_latest_team_answer_photo(team.login, kind, stat.puzzle_number)
+    team_photo_path = _stored_team_photo_path(stat) or find_latest_team_answer_photo(
+        team.login, kind, stat.puzzle_number
+    )
     if resync or photo_file_id is None:
         if team_photo_path is None:
             photo_file_id = None
@@ -227,7 +238,13 @@ def schedule_review_to_admins(
     async def _job() -> None:
         if save_photo_job is not None:
             try:
-                await save_photo_job()
+                saved_path = await save_photo_job()
+                if saved_path is not None:
+                    await set_statistics_photo_path(
+                        statistics_id,
+                        str(saved_path),
+                        async_session_factory(),
+                    )
             except Exception:
                 logger.exception(
                     "Не удалось сохранить фото ответа в фоне (statistics_id=%s)",

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from telegram.ext import ApplicationBuilder, ContextTypes
@@ -35,9 +36,16 @@ def create_application():
 def run() -> None:
     from bot.handlers.admin import reset_bereal_state
     from bot.handlers.auth import reset_auth_state
+    from bot.services.chat_lock import reset_chat_locks
 
     reset_auth_state()
     reset_bereal_state()
+    reset_chat_locks()
+
+    # PTB при close_loop=True закрывает loop, но оставляет его текущим в политике asyncio,
+    # поэтому при повторном запуске из main.py нужен свежий loop.
+    asyncio.set_event_loop(asyncio.new_event_loop())
+
     app = create_application()
     app.run_polling(
         poll_interval=settings.poll_interval,
