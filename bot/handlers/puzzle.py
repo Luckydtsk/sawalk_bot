@@ -44,7 +44,7 @@ PUZZLE_TYPE_STANDART = settings.puzzle_type_standart
 PUZZLE_TYPE_GRAFFITI = settings.puzzle_type_graffiti
 PUZZLE_TYPE_BEREAL = settings.puzzle_type_bereal
 
-TEAM_MENU_BUTTONS = [["Загадки", "Загадки от партнёров", "Тренажеры"], ["БИРИЛ"], ["Выйти из аккаунта команды"]]
+TEAM_MENU_BUTTONS = [["Загадки", "Загадки от партнёров", "Граффити"], ["БИРИЛ"], ["Выйти из аккаунта команды"]]
 
 
 async def _save_answer_photo(photo, team_login: str, puzzle_kind: str, puzzle_number: int):
@@ -53,7 +53,7 @@ async def _save_answer_photo(photo, team_login: str, puzzle_kind: str, puzzle_nu
 
 
 def _hint_key(chat_id: int, puzzle_number, puzzle_kind: str) -> str:
-    """Вид загадки обязателен: номера у обычных, партнёрских и тренажёров пересекаются."""
+    """Вид загадки обязателен: номера у обычных, партнёрских и граффити пересекаются."""
     return f"{chat_id}_{puzzle_kind}_{puzzle_number}_hint"
 
 
@@ -204,9 +204,9 @@ async def load_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if puzzle_type == PUZZLE_TYPE_GRAFFITI:
         kind = PUZZLE_TYPE_GRAFFITI
         keyboard = [
-            [InlineKeyboardButton("Отправить фото тренажёра 🏋️", callback_data=f"graffiti_{chat_id}_{puzzle_id}_{kind}")]
+            [InlineKeyboardButton("Отправить фото граффити 🎨", callback_data=f"graffiti_{chat_id}_{puzzle_id}_{kind}")]
         ]
-        puzzle_type_text = "Тренажёр"
+        puzzle_type_text = "Граффити"
     elif puzzle_type == PUZZLE_TYPE_CONTRIBUTOR:
         kind = PUZZLE_TYPE_CONTRIBUTOR
         keyboard = [[InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}_{kind}")]]
@@ -251,9 +251,9 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
         if is_graffiti is True:
             await context.bot.send_message(
                 chat_id=chat_id,
-                text="Похоже вы отправили фото тренажёра с подписью 🧐, пришлите только фото без текста 🚫✍️",
+                text="Похоже вы отправили фото граффити с подписью 🧐, пришлите только фото без текста 🚫✍️",
             )
-            log_team_action(chat_id, "тренажёр с текстом")
+            log_team_action(chat_id, "граффити с текстом")
             return
 
         context.user_data.pop(f"allow_answer_{chat_id}", None)
@@ -347,6 +347,60 @@ async def button_puzzle_contributor_click(update: Update, context: ContextTypes.
 @team_required
 async def handle_text_without_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(text="Неизвестный текст, похоже, что вы прислали ответ без фото 🧐, попробуйте снова")
+
+
+def _unsupported_media_kind(message) -> str:
+    if message is None:
+        return "медиа"
+    if message.video:
+        return "видео"
+    if message.animation:
+        return "гифка"
+    if message.video_note:
+        return "круглое видео"
+    if message.sticker:
+        return "стикер"
+    if message.document:
+        name = message.document.file_name or message.document.mime_type or "файл"
+        return f"файл ({name})"
+    if message.voice:
+        return "голосовое"
+    if message.audio:
+        return "аудио"
+    return "медиа"
+
+
+async def handle_unsupported_answer_media(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    if chat_id not in TEAMS_ID:
+        return
+
+    message = update.effective_message
+    kind = _unsupported_media_kind(message)
+
+    async with chat_lock(chat_id):
+        allow_answer = context.user_data.get(f"allow_answer_{chat_id}", False)
+        allow_bereal = context.user_data.get(f"allow_bereal_{chat_id}", False)
+        if not allow_answer and not allow_bereal:
+            return
+
+        puzzle_type = context.user_data.get(f"puzzle_type_{chat_id}")
+        if puzzle_type in (PUZZLE_TYPE_GRAFFITI, PUZZLE_TYPE_BEREAL):
+            text = (
+                "Не тот формат 📎. Нужно обычное фото из галереи без подписи — "
+                "не видео, не гифка и не файл. Отправьте снимок как фото, а не как документ."
+            )
+        else:
+            text = (
+                "Не тот формат 📎. Нужно обычное фото из галереи с подписью-ответом — "
+                "не видео, не гифка и не файл. Отправьте снимок как фото, а не как документ."
+            )
+
+        if message:
+            await message.reply_text(text)
+        else:
+            await context.bot.send_message(chat_id=chat_id, text=text)
+        log_team_action(chat_id, f"отправила ответ неверного формата ({kind})")
 
 
 async def _answer_callback_query(
@@ -467,7 +521,7 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         # кнопка старого формата, без вида — работаем по текущему меню, как раньше
         puzzle_kind = context.user_data.get(f"puzzle_type_{user_id}")
     if action == "graffiti":
-        # такая кнопка бывает только в меню тренажёров, даже если она старого формата
+        # такая кнопка бывает только в меню граффити, даже если она старого формата
         puzzle_kind = PUZZLE_TYPE_GRAFFITI
     is_contributor = puzzle_kind == PUZZLE_TYPE_CONTRIBUTOR
     is_graffiti = puzzle_kind == PUZZLE_TYPE_GRAFFITI
@@ -570,7 +624,7 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
 
     elif action == "graffiti":
         await clear_previous_inline_keyboard(update, context, user_id)
-        await context.bot.send_message(chat_id=user_id, text=f"Отправьте фото тренажёра № {puzzle_id}")
+        await context.bot.send_message(chat_id=user_id, text=f"Отправьте фото граффити № {puzzle_id}")
         context.user_data[f"allow_answer_{user_id}"] = True
         context.user_data[f"puzzle_id_{user_id}"] = f"{puzzle_id}"
         context.user_data[f"puzzle_type_{user_id}"] = PUZZLE_TYPE_GRAFFITI
@@ -594,13 +648,13 @@ async def handle_sent_puzzle(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 @team_required
-async def button_trainers_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def button_graffiti_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    log_team_action(chat_id, "открыла меню тренажёров")
+    log_team_action(chat_id, "открыла меню граффити")
     context.user_data.pop(f"puzzle_id_{chat_id}", None)
     context.user_data[f"puzzle_type_{chat_id}"] = PUZZLE_TYPE_GRAFFITI
 
-    trainers_keyboard = await _build_team_puzzle_keyboard(
+    graffiti_keyboard = await _build_team_puzzle_keyboard(
         TEAMS_ID[chat_id][0],
         GRAFFITI_PUZZLE_COUNT,
         is_contributor=False,
@@ -608,10 +662,9 @@ async def button_trainers_click(update: Update, context: ContextTypes.DEFAULT_TY
     )
 
     await update.message.reply_text(
-        "Вот ваши тренажёры — сфотографируйте каждый как на эталоне",
-        reply_markup=ReplyKeyboardMarkup(trainers_keyboard, resize_keyboard=True, one_time_keyboard=False),
+        "Вот граффити — сфотографируйте каждое как на эталоне",
+        reply_markup=ReplyKeyboardMarkup(graffiti_keyboard, resize_keyboard=True, one_time_keyboard=False),
     )
 
 
-# обратная совместимость, если где-то осталась старая ссылка
-button_graffiti_click = button_trainers_click
+button_trainers_click = button_graffiti_click

@@ -50,3 +50,9 @@ async def change_team_status(team_login: str, is_active: bool, async_session: As
         )
 
         await session.commit()
+
+
+async def deactivate_all_teams(async_session: AsyncSession) -> None:
+    async with async_session as session:
+        await session.execute(update(Team).values(is_active=False))
+        await session.commit()

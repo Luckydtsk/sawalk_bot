@@ -69,7 +69,7 @@ def _puzzle_kind_label(
     if is_bereal:
         return "бирил"
     if is_graffiti:
-        return "тренажёр"
+        return "граффити"
     if is_contributor:
         return "партнёрская"
     return "обычная"

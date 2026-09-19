@@ -7,9 +7,11 @@ from bot.handlers.auth import (
     ADMIN_ID,
     ADMIN_MESSAGE_ID,
     TEAMS_ID,
+    account_login_for_chat,
     clear_chat_session_data,
     log_team_action,
     login_required,
+    set_account_active,
     team_required,
 )
 from bot.keyboards.common import get_menu_buttons
@@ -26,7 +28,7 @@ PUZZLE_TYPE_BEREAL = settings.puzzle_type_bereal
 GRAFFITI_PUZZLE_COUNT = settings.graffiti_puzzle_count
 COUNT_PUZZLE_IN_ROW = settings.count_puzzle_in_row
 
-TEAM_MENU_BUTTONS = [["Загадки", "Загадки от партнёров", "Тренажеры"], ["БИРИЛ"], ["Выйти из аккаунта команды"]]
+TEAM_MENU_BUTTONS = [["Загадки", "Загадки от партнёров", "Граффити"], ["БИРИЛ"], ["Выйти из аккаунта команды"]]
 
 
 @team_required
@@ -121,11 +123,11 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
                 await context.bot.send_message(
                     chat_id=chat_id,
                     text=(
-                        f"Тренажёра №{puzzle_number} нет в списке тренажёров 🤔. "
-                        "Откройте меню «Тренажеры» и выберите номер заново."
+                        f"Граффити №{puzzle_number} нет в списке 🤔. "
+                        "Откройте меню «Граффити» и выберите номер заново."
                     ),
                 )
-                log_team_action(chat_id, f"отправила фото тренажёра №{puzzle_number} — номера нет в этом меню")
+                log_team_action(chat_id, f"отправила фото граффити №{puzzle_number} — номера нет в этом меню")
                 return
 
             try:
@@ -139,7 +141,7 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
                     TEAMS_ID[chat_id][0],
                     puzzle_number,
                     False,
-                    False,  # у тренажёров нет подсказок
+                    False,  # у граффити нет подсказок
                     False,
                     False,
                     True,
@@ -151,11 +153,11 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
                 context.user_data[f"puzzle_id_{chat_id}"] = puzzle_id_by_chat_id
                 raise
 
-            log_team_action(chat_id, f"отправила фото тренажёра №{puzzle_number}")
+            log_team_action(chat_id, f"отправила фото граффити №{puzzle_number}")
             keyboard_with_new_answer = edit_puzzle_button(puzzle_number, COUNT_PUZZLE_IN_ROW, empty_keyboard)
             await context.bot.send_message(
                 chat_id=chat_id,
-                text=f"Ваше фото тренажёра №{puzzle_number} принято!",
+                text=f"Ваше фото граффити №{puzzle_number} принято!",
                 reply_markup=ReplyKeyboardMarkup(keyboard_with_new_answer, resize_keyboard=True, one_time_keyboard=False),
             )
 
@@ -187,7 +189,13 @@ async def _save_graffiti_photo_for_team(photo, team_login: str, puzzle_number: i
 async def logout(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard_login_logout = [["Авторизоваться"]]
     chat_id = update.effective_chat.id
+    login = account_login_for_chat(chat_id)
     clear_chat_session_data(context.user_data, chat_id)
+
+    if login:
+        await set_account_active(login, False)
+
+    log_team_action(chat_id, "вышла из аккаунта")
 
     if chat_id in TEAMS_ID:
         TEAMS_ID.pop(chat_id)
@@ -204,8 +212,6 @@ async def logout(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     else:
         await update.message.reply_text("Вы не авторизованы")
-
-    log_team_action(chat_id, "вышла из аккаунта")
 
 
 @team_required

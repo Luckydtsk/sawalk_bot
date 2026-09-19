@@ -43,7 +43,7 @@ def _puzzle_kind(stat: Statistics) -> str:
     if stat.is_bereal:
         return "бирил"
     if stat.is_graffiti:
-        return "тренажёр"
+        return "граффити"
     if stat.is_contributor:
         return "партнёрская"
     return "обычная"

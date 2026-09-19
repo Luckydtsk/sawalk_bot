@@ -21,7 +21,7 @@ async def get_puzzle_by_flags(
 
 
 async def get_puzzle(number: int, is_contributor: bool, async_session: AsyncSession) -> Puzzle | None:
-    """Обычная или партнёрская загадка, без тренажёров и бирила."""
+    """Обычная или партнёрская загадка, без граффити и бирила."""
     async with async_session as session:
         result = await session.execute(
             select(Puzzle)

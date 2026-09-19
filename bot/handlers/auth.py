@@ -4,7 +4,7 @@ from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import ContextTypes, ConversationHandler
 
 from bot.keyboards.common import get_menu_buttons
-from bot.repository.team_repository import find_team
+from bot.repository.team_repository import change_team_status, find_team
 from bot.states.fsm_states import WAITING_TEAM_PASSWORD, WAITING_TEAM_TITLE
 from domain.database import async_session
 
@@ -55,7 +55,7 @@ def resolve_admin_display_name(update: Update, team_login: str) -> str:
 
 
 TEAM_MENU_BUTTONS = [
-    ["Загадки", "Загадки от партнёров", "Тренажеры"],
+    ["Загадки", "Загадки от партнёров", "Граффити"],
     ["БИРИЛ"],
     ["Выйти из аккаунта команды"],
 ]
@@ -165,6 +165,26 @@ def clear_chat_session_data(user_data: dict, chat_id: int) -> None:
             user_data.pop(key, None)
 
 
+def account_login_for_chat(chat_id: int) -> str | None:
+    if chat_id in TEAMS_ID:
+        return TEAMS_ID[chat_id][2]
+    if chat_id in ADMIN_ID:
+        return ADMIN_ID[chat_id][1]
+    return None
+
+
+async def set_account_active(login: str, is_active: bool) -> None:
+    await change_team_status(login, is_active, async_session())
+
+
+async def bind_chat_to_account(chat_id: int, login: str) -> None:
+    """Пишет is_active в БД: старый аккаунт этого чата гасится, новый становится активным."""
+    previous_login = account_login_for_chat(chat_id)
+    if previous_login and previous_login != login:
+        await set_account_active(previous_login, False)
+    await set_account_active(login, True)
+
+
 def reset_auth_state() -> None:
     TEAMS_ID.clear()
     ADMIN_ID.clear()
@@ -210,6 +230,7 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop(f"team_{chat_id}", None)
             return ConversationHandler.END
 
+        await bind_chat_to_account(chat_id, team.login)
         ADMIN_ID.pop(chat_id, None)
         ADMIN_MESSAGE_ID.pop(chat_id, None)
         clear_chat_session_data(context.user_data, chat_id)
@@ -229,6 +250,7 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
             context.user_data.pop(f"team_{chat_id}", None)
             return ConversationHandler.END
 
+        await bind_chat_to_account(chat_id, team.login)
         TEAMS_ID.pop(chat_id, None)
         clear_chat_session_data(context.user_data, chat_id)
         display_name = resolve_admin_display_name(update, team.login)

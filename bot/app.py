@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from telegram.ext import ApplicationBuilder, ContextTypes
+from telegram.ext import Application, ApplicationBuilder, ContextTypes
 from telegram.error import NetworkError, TimedOut
 
 from bot.config import settings
@@ -18,6 +18,14 @@ async def _log_bot_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> 
     logger.exception("Необработанная ошибка бота", exc_info=error)
 
 
+async def _reset_persisted_sessions(_application: Application) -> None:
+    from bot.repository.team_repository import deactivate_all_teams
+    from domain.database import async_session
+
+    await deactivate_all_teams(async_session())
+    logger.info("Сброшен is_active у всех аккаунтов")
+
+
 def create_application():
     app = (
         ApplicationBuilder()
@@ -26,6 +34,7 @@ def create_application():
         .connect_timeout(30)
         .read_timeout(30)
         .write_timeout(60)
+        .post_init(_reset_persisted_sessions)
         .build()
     )
     app.add_error_handler(_log_bot_error)

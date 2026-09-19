@@ -21,13 +21,14 @@ from bot.handlers.health import health
 from bot.handlers.puzzle import (
     button_back,
     button_callback_handler,
-    button_trainers_click,
+    button_graffiti_click,
     button_puzzle_click,
     button_puzzle_contributor_click,
     handle_photo_with_caption,
     handle_pending_puzzle,
     handle_sent_puzzle,
     handle_text_without_photo,
+    handle_unsupported_answer_media,
     load_puzzle_click,
 )
 from bot.handlers.start import start
@@ -76,12 +77,18 @@ def register_handlers(app: Application) -> None:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("health", health))
 
-    app.add_handler(MessageHandler(filters.Regex("^Тренажеры$"), button_trainers_click))
+    app.add_handler(MessageHandler(filters.Regex("^(Граффити|Тренажеры)$"), button_graffiti_click))
     app.add_handler(MessageHandler(filters.Regex("Выйти из аккаунта команды"), logout))
     app.add_handler(MessageHandler(filters.Regex("⏳"), handle_pending_puzzle))
     app.add_handler(MessageHandler(filters.Regex("✅"), handle_sent_puzzle))
     app.add_handler(MessageHandler(filters.PHOTO & ~filters.Caption(), handle_photo_without_caption))
     app.add_handler(MessageHandler(filters.PHOTO & filters.Caption(), handle_photo_with_caption))
+    app.add_handler(
+        MessageHandler(
+            ~filters.COMMAND & ~filters.PHOTO & ~filters.TEXT,
+            handle_unsupported_answer_media,
+        )
+    )
     app.add_handler(MessageHandler(filters.Regex("^БИРИЛ$"), send_bereal_from_team))
     app.add_handler(MessageHandler(filters.Regex("❌"), load_puzzle_click))
     app.add_handler(MessageHandler(filters.Regex("Назад"), button_back))

@@ -164,7 +164,7 @@ def _save_hint_photo(puzzle_number: int, is_contributor: bool, image: SheetImage
 
 
 def _is_trainer_or_bereal_answer_photo(path: Path) -> bool:
-    """Эталоны тренажёров (graffiti=1) и бирила не трогаем при импорте обычных загадок."""
+    """Эталоны граффити (graffiti=1) и бирила не трогаем при импорте обычных загадок."""
     stem = path.stem
     if stem.startswith("answer_bereal_"):
         return True
