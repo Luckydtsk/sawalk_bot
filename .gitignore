@@ -20,5 +20,6 @@ send_account_data_captain.py
 session_name.session
 generate_password.py
 команда_логин_пароль.xlsx
+exports/
 bot.log
 *.sql
