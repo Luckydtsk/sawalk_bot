@@ -180,3 +180,15 @@ async def get_bereal_count(team_id: int, async_session: AsyncSession):
             )
         )
         return result.scalar() or 0
+
+
+async def get_next_bereal_number(team_id: int, async_session: AsyncSession) -> int:
+    """Следующий номер бирила: max(puzzle_number)+1, а не count+1 (дыры в номерах не должны давать коллизию)."""
+    async with async_session as session:
+        result = await session.execute(
+            select(func.max(Statistics.puzzle_number)).where(
+                Statistics.team_id == team_id,
+                Statistics.is_bereal.is_(True),
+            )
+        )
+        return (result.scalar() or 0) + 1

@@ -83,7 +83,7 @@ async def check_user_login(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Если вы хотите использовать бота на этом устройстве, то выйдите из аккаунта команды "
             "на использованном раннее устройстве и войдите на этом 😊.\n\n"
             "Если вы уверены, что вы не заходили с другого устройства, то попробуйте зайти снова "
-            "или обратитесь в поддержку 🛠️ — @hse_perm_studactive",
+            "или обратитесь в поддержку 🛠️ — @denis_dtsk",
             keyboard_not_login,
         )
     return (True, chat_id, "")
@@ -240,6 +240,18 @@ async def input_team_password(update: Update, context: ContextTypes.DEFAULT_TYPE
             f"Вы подтвердили свою команду {team.title}",
             reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS),
         )
+        import bot.handlers.admin as admin_handlers
+
+        if admin_handlers.is_bereal_active() and admin_handlers.BEREAL_EXAMPLE_FILE_ID:
+            rule = admin_handlers.BEREAL_RULE or ""
+            await context.bot.send_photo(
+                chat_id=chat_id,
+                photo=admin_handlers.BEREAL_EXAMPLE_FILE_ID,
+                caption=(
+                    f"📸 Бирил уже идёт!\n\n{rule}\n\n"
+                    "Нажмите «БИРИЛ» и пришлите фото без подписи, пока раунд не закончился."
+                ),
+            )
     else:
         if is_admin_account_active(team.id, exclude_chat_id=chat_id):
             await update.message.reply_text(

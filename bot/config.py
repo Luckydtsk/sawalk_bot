@@ -10,8 +10,8 @@ class Settings(BaseSettings):
     close_loop: bool = True
 
     standart_puzzle_count: int = 18
-    contributor_puzzle_count: int = 3
-    graffiti_puzzle_count: int = 9
+    contributor_puzzle_count: int = 1
+    graffiti_puzzle_count: int = 10
     count_puzzle_in_row: int = 4
 
     puzzle_photo_path: str = "photo_hint"

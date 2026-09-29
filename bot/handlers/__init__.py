@@ -10,6 +10,7 @@ from telegram.ext import (
 from bot.handlers.admin import (
     cancel_admin_message,
     cancel_bereal,
+    bereal_need_photo_and_caption,
     input_admin_message,
     input_bereal_conditions,
     resync_pending_answers,
@@ -61,7 +62,9 @@ def register_handlers(app: Application) -> None:
         entry_points=[MessageHandler(filters.Regex("^Отправить бирил$"), input_bereal_conditions)],
         states={
             WAITING_BEREAL_CONDITIONS: [
-                MessageHandler(filters.PHOTO & filters.Caption() & ~filters.COMMAND, send_bereal_to_captain)
+                MessageHandler(filters.PHOTO & filters.Caption() & ~filters.COMMAND, send_bereal_to_captain),
+                MessageHandler(filters.PHOTO & ~filters.COMMAND, bereal_need_photo_and_caption),
+                MessageHandler(~filters.COMMAND, bereal_need_photo_and_caption),
             ]
         },
         fallbacks=[CommandHandler("cancel_br", cancel_bereal)],

@@ -140,7 +140,11 @@ async def send_review_to_admins(
     answer_part = f"\nОтвет: {answer_text}" if answer_text else ""
     reference_photo_path = None
     if stat.is_bereal:
-        caption = f"{prefix}📸 Бирил — команда {team.title} ({team.login}), ответ №{stat.puzzle_number}"
+        rule_part = f"\n\nПравило:\n{answer_text}" if answer_text else ""
+        caption = (
+            f"{prefix}📸 Бирил — команда {team.title} ({team.login}), "
+            f"ответ №{stat.puzzle_number}{rule_part}"
+        )
     else:
         review_header = (
             f"{prefix}"

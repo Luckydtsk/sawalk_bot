@@ -163,6 +163,7 @@ async def button_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "открыла меню обычных загадок")
     context.user_data.pop(f"puzzle_id_{chat_id}", None)
+    context.user_data.pop(f"allow_bereal_{chat_id}", None)
     context.user_data[f"puzzle_type_{chat_id}"] = PUZZLE_TYPE_STANDART
 
     standart_keyboard = await _build_team_puzzle_keyboard(
@@ -182,6 +183,7 @@ async def button_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def button_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "вернулась в главное меню")
+    context.user_data.pop(f"allow_bereal_{chat_id}", None)
     await clear_previous_inline_keyboard(update, context, chat_id)
     await update.message.reply_text(text="Вы вернулись в главное меню", reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS))
 
@@ -241,6 +243,14 @@ async def handle_photo_with_caption(update: Update, context: ContextTypes.DEFAUL
         caption = message.caption
         puzzle_id_by_chat_id = context.user_data.get(f"puzzle_id_{chat_id}")
         allow_answer = context.user_data.get(f"allow_answer_{chat_id}", False)
+
+        if context.user_data.get(f"allow_bereal_{chat_id}"):
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text="Для бирила нужно обычное фото из галереи без подписи. Пришлите снимок ещё раз без текста.",
+            )
+            log_team_action(chat_id, "отправила бирил с подписью")
+            return
 
         if puzzle_id_by_chat_id is None or not allow_answer:
             await context.bot.send_message(chat_id=chat_id, text="Похоже вы отправили ответ 📌, не выбрав опцию загадки 👀")
@@ -329,6 +339,7 @@ async def button_puzzle_contributor_click(update: Update, context: ContextTypes.
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "открыла меню партнёрских загадок")
     context.user_data.pop(f"puzzle_id_{chat_id}", None)
+    context.user_data.pop(f"allow_bereal_{chat_id}", None)
     context.user_data[f"puzzle_type_{chat_id}"] = PUZZLE_TYPE_CONTRIBUTOR
 
     contributor_keyboard = await _build_team_puzzle_keyboard(
@@ -558,27 +569,28 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
 
         hint_photos_sent = False
         try:
-            photo_message_ids = await send_hint_photos(
-                context.bot,
-                user_id,
-                PUZZLE_PHOTO_PATH,
-                puzzle_id,
-                puzzle.hint_text,
-                is_contributor,
-                reply_markup=keyboard_markup,
-            )
-            if photo_message_ids:
-                hint_photos_sent = True
-                for message_id in photo_message_ids:
-                    context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}_photo_{message_id}"] = message_id
-                context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}"] = photo_message_ids[-1]
-            elif puzzle.is_hint_contains_photo:
-                logger.warning(
-                    "Фото подсказки не найдены для загадки №%s (contributor=%s) в %s/",
-                    puzzle_id,
-                    is_contributor,
+            if puzzle.is_hint_contains_photo:
+                photo_message_ids = await send_hint_photos(
+                    context.bot,
+                    user_id,
                     PUZZLE_PHOTO_PATH,
+                    puzzle_id,
+                    puzzle.hint_text,
+                    is_contributor,
+                    reply_markup=keyboard_markup,
                 )
+                if photo_message_ids:
+                    hint_photos_sent = True
+                    for message_id in photo_message_ids:
+                        context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}_photo_{message_id}"] = message_id
+                    context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}"] = photo_message_ids[-1]
+                else:
+                    logger.warning(
+                        "Фото подсказки не найдены для загадки №%s (contributor=%s) в %s/",
+                        puzzle_id,
+                        is_contributor,
+                        PUZZLE_PHOTO_PATH,
+                    )
         except Exception:
             logger.exception(
                 "Не удалось отправить фото подсказки для загадки №%s",
@@ -652,6 +664,7 @@ async def button_graffiti_click(update: Update, context: ContextTypes.DEFAULT_TY
     chat_id = update.effective_chat.id
     log_team_action(chat_id, "открыла меню граффити")
     context.user_data.pop(f"puzzle_id_{chat_id}", None)
+    context.user_data.pop(f"allow_bereal_{chat_id}", None)
     context.user_data[f"puzzle_type_{chat_id}"] = PUZZLE_TYPE_GRAFFITI
 
     graffiti_keyboard = await _build_team_puzzle_keyboard(

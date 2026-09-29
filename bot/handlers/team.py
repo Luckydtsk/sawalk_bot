@@ -2,7 +2,7 @@ from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from bot.config import settings
-from bot.handlers.admin import is_bereal_active
+import bot.handlers.admin as admin_handlers
 from bot.handlers.auth import (
     ADMIN_ID,
     ADMIN_MESSAGE_ID,
@@ -18,7 +18,7 @@ from bot.keyboards.common import get_menu_buttons
 from bot.handlers.puzzle import _build_team_puzzle_keyboard
 from bot.keyboards.puzzle import edit_puzzle_button, puzzle_number_fits
 from bot.services.chat_lock import chat_lock
-from bot.services.statistics_service import add_statistics, get_bereal_count
+from bot.services.statistics_service import add_statistics, get_next_bereal_number
 from bot.services.review_dispatch import schedule_review_to_admins
 from bot.services.team_answer_storage import save_team_answer_photo
 from domain.database import async_session
@@ -39,20 +39,22 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
         puzzle_type = context.user_data.get(f"puzzle_type_{chat_id}")
 
         if puzzle_type == PUZZLE_TYPE_BEREAL:
-            if not is_bereal_active():
+            if not admin_handlers.is_bereal_active():
                 await update.message.reply_text(text="Неизвестное фото. Возможно вы прислали его по ошибке")
                 log_team_action(chat_id, "отправила фото по ошибке")
                 return
 
             allow_team_bereal = context.user_data.get(f"allow_bereal_{chat_id}")
             is_team_send_bereal = context.user_data.get(f"send_bereal_{chat_id}")
-            if not allow_team_bereal:
-                await update.message.reply_text(text="Время для отправления бирила ещё не наступило!")
-                log_team_action(chat_id, "отправила бирил в неправильное время")
-                return
             if is_team_send_bereal is True:
                 await update.message.reply_text(text="Вы уже отправили бирил")
                 log_team_action(chat_id, "пытается отправить бирил непервый раз")
+                return
+            if not allow_team_bereal:
+                await update.message.reply_text(
+                    text="Сначала нажмите «БИРИЛ» в меню, потом пришлите фото без подписи."
+                )
+                log_team_action(chat_id, "отправила бирил, не нажав кнопку")
                 return
 
             message = update.effective_message
@@ -65,8 +67,7 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
             photo_file_id = photo.file_id
 
             try:
-                bereal_count = await get_bereal_count(TEAMS_ID[chat_id][0], async_session())
-                bereal_number = bereal_count + 1
+                bereal_number = await get_next_bereal_number(TEAMS_ID[chat_id][0], async_session())
                 statistics_id = await add_statistics(
                     TEAMS_ID[chat_id][0],
                     bereal_number,
@@ -77,6 +78,7 @@ async def handle_photo_without_caption(update: Update, context: ContextTypes.DEF
                     False,
                     True,
                     async_session(),
+                    answer_text=admin_handlers.BEREAL_RULE,
                 )
             except Exception:
                 context.user_data.pop(f"send_bereal_{chat_id}", None)
@@ -218,7 +220,7 @@ async def logout(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def send_bereal_from_team(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     is_team_send_bereal = context.user_data.get(f"send_bereal_{chat_id}")
-    if not is_bereal_active():
+    if not admin_handlers.is_bereal_active():
         await update.message.reply_text("⏰ Время на отправку бирила истекло или ещё не наступило!", reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS))
         return
 
@@ -227,5 +229,7 @@ async def send_bereal_from_team(update: Update, context: ContextTypes.DEFAULT_TY
         return
 
     await update.message.reply_text("📸 Пришлите фото для бирила (без подписи)")
+    context.user_data.pop(f"allow_answer_{chat_id}", None)
+    context.user_data.pop(f"puzzle_id_{chat_id}", None)
     context.user_data[f"allow_bereal_{chat_id}"] = True
     context.user_data[f"puzzle_type_{chat_id}"] = PUZZLE_TYPE_BEREAL

@@ -1,6 +1,7 @@
 from repositories.statistics_repository import (
     add_statistics,
     get_bereal_count,
+    get_next_bereal_number,
     get_puzzle_submission_status,
     get_sent_puzzle,
     get_statistics_by_id,
@@ -15,5 +16,6 @@ __all__ = [
     "get_sent_puzzle",
     "get_puzzle_submission_status",
     "get_bereal_count",
+    "get_next_bereal_number",
     "get_statistics_by_id",
 ]

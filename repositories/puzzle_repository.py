@@ -16,6 +16,7 @@ async def get_puzzle_by_flags(
             .where(Puzzle.puzzle_number == number)
             .where(Puzzle.is_contributor == is_contributor)
             .where(Puzzle.is_graffiti == is_graffiti)
+            .where(Puzzle.is_bereal.is_(False))
         )
         return result.scalars().first()
 
