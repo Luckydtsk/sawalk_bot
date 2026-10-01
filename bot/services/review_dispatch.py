@@ -17,6 +17,71 @@ from repositories.statistics_repository import get_statistics_with_team, set_sta
 
 logger = logging.getLogger(__name__)
 
+# Путь эталона → file_id Telegram. Файл заливается один раз за запуск бота, дальше только id.
+_reference_file_ids: dict[str, str] = {}
+_reference_upload_locks: dict[str, asyncio.Lock] = {}
+
+
+def _reference_cache_key(path: Path) -> str:
+    stat = path.stat()
+    return f"{path.resolve()}:{stat.st_mtime_ns}:{stat.st_size}"
+
+
+def _reference_upload_lock(path: Path) -> asyncio.Lock:
+    key = str(path.resolve())
+    lock = _reference_upload_locks.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _reference_upload_locks[key] = lock
+    return lock
+
+
+async def _send_reference_photo(
+    context: ContextTypes.DEFAULT_TYPE,
+    admin_chat_id: int,
+    path: Path,
+    *,
+    caption: str,
+    reply_to_message_id: int,
+) -> None:
+    """Первый раз файл уходит с диска, дальше тот же эталон — по file_id."""
+    cache_key = _reference_cache_key(path)
+    file_id = _reference_file_ids.get(cache_key)
+    if file_id is None:
+        async with _reference_upload_lock(path):
+            file_id = _reference_file_ids.get(cache_key)
+            if file_id is None:
+                with path.open("rb") as reference_file:
+                    sent = await context.bot.send_photo(
+                        chat_id=admin_chat_id,
+                        photo=reference_file,
+                        caption=caption,
+                        reply_to_message_id=reply_to_message_id,
+                    )
+                if sent.photo:
+                    _reference_file_ids[cache_key] = sent.photo[-1].file_id
+                return
+
+    try:
+        await context.bot.send_photo(
+            chat_id=admin_chat_id,
+            photo=file_id,
+            caption=caption,
+            reply_to_message_id=reply_to_message_id,
+        )
+    except Exception:
+        logger.warning("file_id эталона не принят, заливаю файл заново: %s", path.name)
+        _reference_file_ids.pop(cache_key, None)
+        with path.open("rb") as reference_file:
+            sent = await context.bot.send_photo(
+                chat_id=admin_chat_id,
+                photo=reference_file,
+                caption=caption,
+                reply_to_message_id=reply_to_message_id,
+            )
+        if sent.photo:
+            _reference_file_ids[cache_key] = sent.photo[-1].file_id
+
 
 def register_review_message(statistics_id: int, admin_chat_id: int, message_id: int) -> None:
     REVIEW_MESSAGES_BY_STAT_ID.setdefault(statistics_id, []).append((admin_chat_id, message_id))
@@ -106,13 +171,13 @@ async def _send_single_admin_review(
 
     if reference_photo_path is not None:
         try:
-            with reference_photo_path.open("rb") as reference_file:
-                await context.bot.send_photo(
-                    chat_id=admin_chat_id,
-                    photo=reference_file,
-                    caption=f"Эталонное фото — загадка №{puzzle_number}",
-                    reply_to_message_id=message.message_id,
-                )
+            await _send_reference_photo(
+                context,
+                admin_chat_id,
+                reference_photo_path,
+                caption=f"Эталонное фото — загадка №{puzzle_number}",
+                reply_to_message_id=message.message_id,
+            )
         except Exception:
             logger.exception(
                 "Не удалось отправить эталонное фото админу %s (загадка №%s)",

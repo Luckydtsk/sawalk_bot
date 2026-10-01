@@ -1,7 +1,8 @@
+import asyncio
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
-from telegram.error import BadRequest, NetworkError, TimedOut
+from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 from telegram.ext import ContextTypes
 
 logger = logging.getLogger(__name__)
@@ -137,22 +138,44 @@ async def _sync_team_keyboard_after_review(
         )
 
 
+async def _telegram_call(factory, *, retries: int = 2):
+    """Повтор при flood/timeout: иначе клик команды теряется, а хендлер падает."""
+    last_error: Exception | None = None
+    for attempt in range(retries + 1):
+        try:
+            return await factory()
+        except RetryAfter as error:
+            last_error = error
+            delay = float(getattr(error, "retry_after", 1)) + 0.3
+            logger.warning("Telegram flood, жду %.1f с (попытка %s)", delay, attempt + 1)
+            await asyncio.sleep(delay)
+        except (TimedOut, NetworkError) as error:
+            last_error = error
+            if attempt >= retries:
+                break
+            logger.warning("Сетевой сбой Telegram, повтор %s: %s", attempt + 1, error)
+            await asyncio.sleep(1)
+    raise last_error
+
+
 async def clear_previous_inline_keyboard(update: Update, context: ContextTypes.DEFAULT_TYPE, chat_id: int):
     puzzle_id_key = f"puzzle_id_{chat_id}"
     old_puzzle_id = context.user_data.get(puzzle_id_key)
 
     for key in list(context.user_data.keys()):
-        if key.startswith(f"puzzle_msg_{chat_id}_"):
-            message_id = context.user_data[key]
-            try:
-                await context.bot.edit_message_reply_markup(
-                    chat_id=chat_id,
-                    message_id=message_id,
-                    reply_markup=None,
-                )
-            except Exception:
-                pass
-            context.user_data.pop(key, None)
+        if not key.startswith(f"puzzle_msg_{chat_id}_"):
+            continue
+        message_id = context.user_data.pop(key, None)
+        if message_id is None:
+            continue
+        try:
+            await context.bot.edit_message_reply_markup(
+                chat_id=chat_id,
+                message_id=message_id,
+                reply_markup=None,
+            )
+        except Exception:
+            pass
 
     if old_puzzle_id is not None:
         context.user_data.pop(puzzle_id_key, None)
@@ -182,52 +205,64 @@ async def button_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE
 @team_required
 async def button_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    log_team_action(chat_id, "вернулась в главное меню")
-    context.user_data.pop(f"allow_bereal_{chat_id}", None)
-    await clear_previous_inline_keyboard(update, context, chat_id)
-    await update.message.reply_text(text="Вы вернулись в главное меню", reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS))
+    async with chat_lock(chat_id):
+        log_team_action(chat_id, "вернулась в главное меню")
+        context.user_data.pop(f"allow_bereal_{chat_id}", None)
+        await clear_previous_inline_keyboard(update, context, chat_id)
+        await _telegram_call(
+            lambda: update.message.reply_text(
+                text="Вы вернулись в главное меню",
+                reply_markup=get_menu_buttons(TEAM_MENU_BUTTONS),
+            )
+        )
 
 
 @team_required
 async def load_puzzle_click(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    await clear_previous_inline_keyboard(update, context, chat_id)
-    context.user_data.pop(f"allow_answer_{chat_id}", None)
+    async with chat_lock(chat_id):
+        await clear_previous_inline_keyboard(update, context, chat_id)
+        context.user_data.pop(f"allow_answer_{chat_id}", None)
 
-    button_text_data = update.message.text.split(" ")
-    await update.message.delete()
-    puzzle_id = int(button_text_data[0])
-    context.user_data[f"puzzle_id_{chat_id}"] = puzzle_id
+        button_text_data = update.message.text.split(" ")
+        try:
+            await _telegram_call(lambda: update.message.delete())
+        except Exception:
+            pass
+        puzzle_id = int(button_text_data[0])
+        context.user_data[f"puzzle_id_{chat_id}"] = puzzle_id
 
-    puzzle_type = context.user_data.get(f"puzzle_type_{chat_id}")
-    puzzle_type_text = ""
-    keyboard = []
+        puzzle_type = context.user_data.get(f"puzzle_type_{chat_id}")
+        puzzle_type_text = ""
+        keyboard = []
 
-    if puzzle_type == PUZZLE_TYPE_GRAFFITI:
-        kind = PUZZLE_TYPE_GRAFFITI
-        keyboard = [
-            [InlineKeyboardButton("Отправить фото граффити 🎨", callback_data=f"graffiti_{chat_id}_{puzzle_id}_{kind}")]
-        ]
-        puzzle_type_text = "Граффити"
-    elif puzzle_type == PUZZLE_TYPE_CONTRIBUTOR:
-        kind = PUZZLE_TYPE_CONTRIBUTOR
-        keyboard = [[InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}_{kind}")]]
-        puzzle_type_text = "Загадка партнёра"
-    else:
-        kind = PUZZLE_TYPE_STANDART
-        keyboard = [
-            [InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}_{kind}")],
-            [InlineKeyboardButton("Получить подсказку 💡", callback_data=f"hint_{chat_id}_{puzzle_id}_{kind}")],
-        ]
-        puzzle_type_text = "Обычная"
+        if puzzle_type == PUZZLE_TYPE_GRAFFITI:
+            kind = PUZZLE_TYPE_GRAFFITI
+            keyboard = [
+                [InlineKeyboardButton("Отправить фото граффити 🎨", callback_data=f"graffiti_{chat_id}_{puzzle_id}_{kind}")]
+            ]
+            puzzle_type_text = "Граффити"
+        elif puzzle_type == PUZZLE_TYPE_CONTRIBUTOR:
+            kind = PUZZLE_TYPE_CONTRIBUTOR
+            keyboard = [[InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}_{kind}")]]
+            puzzle_type_text = "Загадка партнёра"
+        else:
+            kind = PUZZLE_TYPE_STANDART
+            keyboard = [
+                [InlineKeyboardButton("Отправить ответ 🎯", callback_data=f"answer_{chat_id}_{puzzle_id}_{kind}")],
+                [InlineKeyboardButton("Получить подсказку 💡", callback_data=f"hint_{chat_id}_{puzzle_id}_{kind}")],
+            ]
+            puzzle_type_text = "Обычная"
 
-    sent_message = await context.bot.send_message(
-        chat_id=chat_id,
-        text=f"{puzzle_type_text} № {puzzle_id}",
-        reply_markup=InlineKeyboardMarkup(keyboard),
-    )
-    context.user_data[f"puzzle_msg_{chat_id}_{puzzle_id}"] = sent_message.message_id
-    log_team_action(chat_id, f"выбрала {puzzle_type_text} под номером {puzzle_id}")
+        sent_message = await _telegram_call(
+            lambda: context.bot.send_message(
+                chat_id=chat_id,
+                text=f"{puzzle_type_text} № {puzzle_id}",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+            )
+        )
+        context.user_data[f"puzzle_msg_{chat_id}_{puzzle_id}"] = sent_message.message_id
+        log_team_action(chat_id, f"выбрала {puzzle_type_text} под номером {puzzle_id}")
 
 
 @team_required
@@ -525,6 +560,18 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
     if user_id not in TEAMS_ID:
         return
 
+    async with chat_lock(user_id):
+        await _handle_team_puzzle_callback(update, context, data, action, user_id)
+
+
+async def _handle_team_puzzle_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    data: list[str],
+    action: str,
+    user_id: int,
+) -> None:
+    query = update.callback_query
     puzzle_id = int(data[2])
     # вид загадки берём из самой кнопки: текущее меню могло смениться после её отправки
     puzzle_kind = data[3] if len(data) > 3 else None
@@ -543,10 +590,12 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
             [InlineKeyboardButton("Да, получить подсказку 🧩", callback_data=f"yes_{user_id}_{puzzle_id}{kind_suffix}")],
             [InlineKeyboardButton("Нет", callback_data=f"no_{user_id}_{puzzle_id}{kind_suffix}")],
         ]
-        sent_message = await context.bot.send_message(
-            chat_id=user_id,
-            text=f"Вы точно хотите взять подсказку на загадку {puzzle_id}? 💡⚠️ Вы получите лишь половину баллов при правильном ответе",
-            reply_markup=InlineKeyboardMarkup(keyboard),
+        sent_message = await _telegram_call(
+            lambda: context.bot.send_message(
+                chat_id=user_id,
+                text=f"Вы точно хотите взять подсказку на загадку {puzzle_id}? 💡⚠️ Вы получите лишь половину баллов при правильном ответе",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+            )
         )
         context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}"] = sent_message.message_id
 
@@ -557,9 +606,11 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         keyboard_markup = InlineKeyboardMarkup(keyboard)
         puzzle = await get_puzzle(puzzle_id, is_contributor, async_session())
         if puzzle is None:
-            await context.bot.send_message(
-                chat_id=user_id,
-                text=f"Загадка №{puzzle_id} не найдена в базе. Обратитесь к организаторам.",
+            await _telegram_call(
+                lambda: context.bot.send_message(
+                    chat_id=user_id,
+                    text=f"Загадка №{puzzle_id} не найдена в базе. Обратитесь к организаторам.",
+                )
             )
             return
 
@@ -603,10 +654,12 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
             else:
                 hint_text = f"Подсказка на загадку {puzzle_id} была получена"
 
-            sent_message = await context.bot.send_message(
-                chat_id=user_id,
-                text=hint_text,
-                reply_markup=keyboard_markup,
+            sent_message = await _telegram_call(
+                lambda: context.bot.send_message(
+                    chat_id=user_id,
+                    text=hint_text,
+                    reply_markup=keyboard_markup,
+                )
             )
             context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}"] = sent_message.message_id
 
@@ -618,16 +671,23 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
             [InlineKeyboardButton("Отправить ответ", callback_data=f"answer_{user_id}_{puzzle_id}{kind_suffix}")],
             [InlineKeyboardButton("Получить подсказку 💡", callback_data=f"hint_{user_id}_{puzzle_id}{kind_suffix}")],
         ]
-        sent_message = await context.bot.send_message(
-            chat_id=user_id,
-            text=f"Загадка номер - {puzzle_id}",
-            reply_markup=InlineKeyboardMarkup(keyboard),
+        sent_message = await _telegram_call(
+            lambda: context.bot.send_message(
+                chat_id=user_id,
+                text=f"Загадка номер - {puzzle_id}",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+            )
         )
         context.user_data[f"puzzle_msg_{user_id}_{puzzle_id}"] = sent_message.message_id
 
     elif action == "answer":
         await clear_previous_inline_keyboard(update, context, user_id)
-        await context.bot.send_message(chat_id=user_id, text=f"Отправьте фото с ответом на Загадку № {puzzle_id}")
+        await _telegram_call(
+            lambda: context.bot.send_message(
+                chat_id=user_id,
+                text=f"Отправьте фото с ответом на Загадку № {puzzle_id}",
+            )
+        )
         context.user_data[f"allow_answer_{user_id}"] = True
         context.user_data[f"puzzle_id_{user_id}"] = f"{puzzle_id}"
         # фото придёт отдельным апдейтом, поэтому вид нужно зафиксировать здесь
@@ -636,7 +696,12 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
 
     elif action == "graffiti":
         await clear_previous_inline_keyboard(update, context, user_id)
-        await context.bot.send_message(chat_id=user_id, text=f"Отправьте фото граффити № {puzzle_id}")
+        await _telegram_call(
+            lambda: context.bot.send_message(
+                chat_id=user_id,
+                text=f"Отправьте фото граффити № {puzzle_id}",
+            )
+        )
         context.user_data[f"allow_answer_{user_id}"] = True
         context.user_data[f"puzzle_id_{user_id}"] = f"{puzzle_id}"
         context.user_data[f"puzzle_type_{user_id}"] = PUZZLE_TYPE_GRAFFITI

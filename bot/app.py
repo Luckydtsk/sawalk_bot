@@ -2,7 +2,7 @@ import asyncio
 import logging
 
 from telegram.ext import Application, ApplicationBuilder, ContextTypes
-from telegram.error import NetworkError, TimedOut
+from telegram.error import NetworkError, RetryAfter, TimedOut
 
 from bot.config import settings
 from bot.handlers import register_handlers
@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 async def _log_bot_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     error = context.error
-    if isinstance(error, (TimedOut, NetworkError)):
+    if isinstance(error, (TimedOut, NetworkError, RetryAfter)):
         logger.warning("Сетевая ошибка Telegram: %s", error)
         return
     logger.exception("Необработанная ошибка бота", exc_info=error)
